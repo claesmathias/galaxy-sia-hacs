@@ -1,0 +1,11 @@
+line-length = 100
+target-version = "py312"
+extend-exclude = [".local", "artifacts", "tests_frontend"]
+
+[lint]
+select = ["E", "F", "W", "I", "SIM", "PERF", "RUF100"]
+# Long lines that the formatter cannot split (strings, URLs) are acceptable.
+ignore = ["E501", "PERF203"]
+
+[lint.isort]
+known-first-party = ["custom_components", "tools"]

@@ -1,0 +1,42 @@
+name: galaxy-sia-local
+
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:${HA_VERSION:-2026.10.3}
+    restart: "no"
+    environment:
+      TZ: ${HA_TIME_ZONE:-Europe/Brussels}
+    ports:
+      - "${HA_BIND_ADDRESS:-127.0.0.1}:${HA_HTTP_PORT:-8124}:8123"
+      - "127.0.0.1:10000:10000/tcp"
+    volumes:
+      - type: bind
+        source: ./.local/homeassistant
+        target: /config
+      - type: bind
+        source: ./docker/homeassistant/configuration.yaml
+        target: /config/configuration.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./custom_components/honeywell_galaxy
+        target: /config/custom_components/honeywell_galaxy
+        read_only: true
+        bind:
+          create_host_path: false
+    stop_grace_period: 60s
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - >-
+          import http.client;
+          connection = http.client.HTTPConnection('127.0.0.1', 8123, timeout=5);
+          connection.request('GET', '/');
+          raise SystemExit(0 if connection.getresponse().status < 400 else 1)
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 10

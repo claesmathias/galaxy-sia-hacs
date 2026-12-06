@@ -1,0 +1,29 @@
+{
+  "entity": {
+    "device_tracker": {
+      "panel": {
+        "default": "mdi:shield-home"
+      }
+    },
+    "sensor": {
+      "last_event": {
+        "default": "mdi:shield-alert-outline"
+      },
+      "panel_time": {
+        "default": "mdi:clock-outline"
+      },
+      "panel_version": {
+        "default": "mdi:information-outline"
+      },
+      "time_drift": {
+        "default": "mdi:clock-alert-outline"
+      },
+      "last_heartbeat": {
+        "default": "mdi:heart-pulse"
+      },
+      "event_count": {
+        "default": "mdi:counter"
+      }
+    }
+  }
+}

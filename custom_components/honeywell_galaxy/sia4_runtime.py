@@ -1,0 +1,306 @@
+"""Home Assistant lifecycle for the SIA Level 4 control session.
+
+Maintains a persistent, authenticated polling connection to the panel's SIA4
+port (TCP 10005) and mirrors group, zone and output state into GalaxyState.
+Runs independently of, and in parallel with, the SIA3 receiver. It is the
+control path for full set, part set and unset; night and forced setting stay
+unavailable (use the keypad).
+
+SIA4 connects automatically and reconnects with backoff, because its PIN is
+stored in the config entry. When no poll has
+succeeded for about two minutes a "connection lost" Repairs issue appears;
+the next successful poll clears it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from datetime import datetime
+
+from .const import group_id, group_index
+from .issues import SIA4_SECONDS_BEFORE_ISSUE, ConnectionIssue
+from .sia4 import (
+    GROUP_FULL_SET,
+    GROUP_PART_SET,
+    GROUP_UNSET,
+    SIA4Client,
+    SIA4Error,
+    bitmap_addresses,
+    interpret_group_state,
+)
+from .sia_server import GalaxyState, GroupState, ZoneState
+
+_LOGGER = logging.getLogger(__name__)
+
+# Only commands confirmed on the wire and in the panel event log. Night and
+# forced setting have no observed SIA4 encoding, so they are not sent.
+SUPPORTED_MODES = {
+    "away": GROUP_FULL_SET,
+    "home": GROUP_PART_SET,
+    "disarm": GROUP_UNSET,
+}
+
+
+class SIA4UnsupportedMode(SIA4Error):
+    """The requested arming mode has no confirmed SIA4 encoding."""
+
+
+# Reconnect backoff in seconds, doubled after each failed session.
+_RECONNECT_MIN = 5
+_RECONNECT_MAX = 60
+
+
+class SIA4Runtime:
+    """Background poller and control surface for the SIA4 interface."""
+
+    def __init__(
+        self,
+        hass,
+        entry,
+        state: GalaxyState,
+        client: SIA4Client,
+        opts,
+        *,
+        connection_issue: ConnectionIssue | None = None,
+    ):
+        self.hass, self.entry, self.state, self.client = hass, entry, state, client
+        self.connection_issue = connection_issue or ConnectionIssue()
+        # Loop time of the first failed attempt since the last good poll.
+        self._down_since: float | None = None
+        self.interval = max(1, int(opts.get("sia4_interval", 2)))
+        self.zone_alarm = bool(opts.get("sia4_zone_alarm", True))
+        self.zone_omit = bool(opts.get("sia4_zone_omit", True))
+        self.time_sync = bool(opts.get("sia4_time_sync", False))
+        self.time_sync_interval = max(60, int(opts.get("sia4_time_sync_interval", 3600)))
+        self.time_tolerance = max(1, int(opts.get("sia4_time_tolerance", 30)))
+        self.available = False
+        self.version = ""
+        self.output_addresses: list[int] = []
+        self._task = None
+        self._lock = asyncio.Lock()
+        self._stopping = False
+        self._last_time_sync: float | None = None
+
+    # ── lifecycle ──────────────────────────────────────────────────────────
+    def start(self) -> None:
+        if self._task and not self._task.done():
+            return
+        self._stopping = False
+        self._task = self.hass.async_create_background_task(self._run(), "Galaxy SIA4 polling")
+
+    async def stop(self) -> None:
+        self._stopping = True
+        task = self._task
+        self._task = None
+        if task:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        await self.client.close()
+        self._set_offline()
+        self._down_since = None
+        self.connection_issue.set(False)
+
+    def _set_offline(self) -> None:
+        if self.available:
+            self.available = False
+            self.state.panel.sia4_online = False
+            self.state.notify()
+
+    async def _run(self) -> None:
+        backoff = _RECONNECT_MIN
+        while not self._stopping:
+            try:
+                _LOGGER.debug("SIA4 runtime connecting")
+                await self.client.connect()
+                try:
+                    version = await self.client.read_version()
+                except SIA4Error as exc:
+                    # Keep the last known version: one failed read after a
+                    # reconnect does not mean the panel changed.
+                    _LOGGER.debug(
+                        "SIA4 version read failed (%s); keeping %r",
+                        type(exc).__name__,
+                        self.version,
+                    )
+                else:
+                    if version != self.version:
+                        _LOGGER.debug("SIA4 panel version %r -> %r", self.version, version)
+                    self.version = version
+                self.state.notify()
+                _LOGGER.info(
+                    "SIA4 connected to panel%s",
+                    f" ({self.version})" if self.version else "",
+                )
+                backoff = _RECONNECT_MIN
+                await self._poll_loop()
+            except asyncio.CancelledError:
+                raise
+            except SIA4Error as exc:
+                _LOGGER.warning(
+                    "SIA4 session dropped (%s); reconnecting in %ss",
+                    type(exc).__name__,
+                    backoff,
+                )
+            except Exception:  # pragma: no cover - defensive
+                _LOGGER.exception("SIA4 session error; reconnecting in %ss", backoff)
+            finally:
+                await self.client.close()
+                self._set_offline()
+            if self._stopping:
+                break
+            self._session_failed()
+            await asyncio.sleep(backoff)
+            backoff = min(_RECONNECT_MAX, backoff * 2)
+
+    def _session_failed(self) -> None:
+        now = asyncio.get_running_loop().time()
+        if self._down_since is None:
+            self._down_since = now
+        elif now - self._down_since >= SIA4_SECONDS_BEFORE_ISSUE:
+            self.connection_issue.set(True)
+
+    async def _poll_loop(self) -> None:
+        while not self._stopping and self.client.connected:
+            async with self._lock:
+                snapshot = await self.client.poll(
+                    zone_alarm=self.zone_alarm, zone_omit=self.zone_omit
+                )
+            self._apply(snapshot)
+            if self.time_sync:
+                await self._maybe_sync_time()
+            await asyncio.sleep(self.interval)
+
+    async def _maybe_sync_time(self) -> None:
+        """At most once per interval, write HA's local time if the panel drifts.
+
+        The panel clock is read first and written only when it is more than
+        ``time_tolerance`` seconds off, so a correct clock is never touched
+        (each write adds an R.TIMESET entry to the panel's event log).
+        """
+        now = asyncio.get_running_loop().time()
+        if (
+            self._last_time_sync is not None
+            and now - self._last_time_sync < self.time_sync_interval
+        ):
+            return
+        self._last_time_sync = now
+        tz = _zoneinfo(self.hass)
+        local = datetime.now(tz).replace(tzinfo=None, microsecond=0)
+        # Read the panel clock first so we only write when it actually drifts.
+        try:
+            async with self._lock:
+                panel = await self.client.read_time()
+        except SIA4Error as exc:
+            _LOGGER.debug("SIA4 clock read failed (%s)", type(exc).__name__)
+            panel = None
+        if panel is not None:
+            year, month, day, hour, minute, second = panel
+            try:
+                panel_dt = datetime(year, month, day, hour, minute, second)
+            except ValueError:
+                panel_dt = None
+            if panel_dt is not None:
+                drift = int((panel_dt - local).total_seconds())
+                self.state.panel.time_drift_s = drift
+                if abs(drift) <= self.time_tolerance:
+                    return
+        try:
+            async with self._lock:
+                await self.client.set_time(local)
+            self.state.panel.time_drift_s = 0
+            _LOGGER.info("SIA4 wrote panel clock to %s", local.isoformat())
+        except SIA4Error as exc:
+            _LOGGER.warning("SIA4 time sync failed (%s)", type(exc).__name__)
+
+    # ── state mapping ──────────────────────────────────────────────────────
+    def _apply(self, snapshot) -> None:
+        self.available = True
+        self._down_since = None
+        self.connection_issue.set(False)
+        self.version = snapshot.version or self.version
+        # SIA4 has its own status; panel.online and sia_online follow the
+        # SIA3 receiver's heartbeats.
+        self.state.panel.sia4_online = True
+
+        for index, value in enumerate(snapshot.group_state):
+            gid = group_id(index)
+            group = self.state.groups.get(gid)
+            if group is None:
+                group = GroupState(id=gid)
+                self.state.groups[gid] = group
+            armed, part_set = interpret_group_state(value)
+            if group.sia4_state != value:
+                _LOGGER.debug(
+                    "SIA4 group %s state %s -> %s (armed=%s part=%s)",
+                    gid,
+                    group.sia4_state,
+                    value,
+                    armed,
+                    part_set,
+                )
+            group.armed, group.part_set = armed, part_set
+            group.sia4_state = value
+            if index < len(snapshot.group_alarm):
+                if group.sia4_alarm != snapshot.group_alarm[index] and group.sia4_alarm is not None:
+                    _LOGGER.debug(
+                        "SIA4 group %s alarm %s -> %s",
+                        gid,
+                        group.sia4_alarm,
+                        snapshot.group_alarm[index],
+                    )
+                group.sia4_alarm = snapshot.group_alarm[index]
+
+        # The model's and configured zones plus any zone the panel reports. A zone
+        # gets a default label ("Zone 1011") until the user names it.
+        reported = snapshot.zones_open | snapshot.zone_alarm | snapshot.zone_omit
+        for zone_number in self.state.zone_addresses() | reported:
+            zone = self.state.zones.get(zone_number)
+            if zone is None:
+                _LOGGER.debug(
+                    "SIA4 zone %s %s",
+                    zone_number,
+                    "configured"
+                    if zone_number in self.state.zone_config
+                    else "reported by the panel",
+                )
+                zone = ZoneState(number=zone_number)
+                self.state.zones[zone_number] = zone
+            now_open = zone_number in snapshot.zones_open
+            if zone.open != now_open:
+                _LOGGER.debug("SIA4 zone %s %s", zone_number, "open" if now_open else "closed")
+            zone.open = now_open
+            if self.zone_alarm:
+                zone.alarm = zone_number in snapshot.zone_alarm
+            if self.zone_omit:
+                zone.omitted = zone_number in snapshot.zone_omit
+
+        # The full 24-position bitmap; outputs seen on become reported outputs
+        # (default label "Output 1024") alongside the configured ones.
+        for address in snapshot.outputs_on - self.state.reported_outputs:
+            _LOGGER.debug("SIA4 output %s reported by the panel", address)
+        self.state.reported_outputs |= snapshot.outputs_on
+        self.output_addresses = bitmap_addresses(3)
+        self.state.sia4_outputs = {
+            address: address in snapshot.outputs_on for address in self.output_addresses
+        }
+        self.state.notify()
+
+    # ── control ────────────────────────────────────────────────────────────
+    async def set_alarm(self, group, mode: str) -> None:
+        value = SUPPORTED_MODES.get(mode)
+        if value is None:
+            raise SIA4UnsupportedMode(f"SIA4 has no confirmed command for {mode}")
+        async with self._lock:
+            await self.client.group_command(group_index(group) + 1, value)
+
+
+def _zoneinfo(hass):
+    from zoneinfo import ZoneInfo
+
+    try:
+        return ZoneInfo(hass.config.time_zone or "UTC")
+    except Exception:
+        return ZoneInfo("UTC")

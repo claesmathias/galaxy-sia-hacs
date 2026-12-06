@@ -1,0 +1,7 @@
+# Optional inbound SIA3 TCP reception. Set HA_SIA_BIND_ADDRESS to the Docker
+# host's LAN address reachable from the alarm panel before starting this overlay.
+services:
+  homeassistant:
+    ports:
+      - "${HA_SIA_BIND_ADDRESS:?Set the host LAN address}:10000:10000/tcp"
+      - "${HA_SIA_BIND_ADDRESS:?Set the host LAN address}:10001:10001/tcp"

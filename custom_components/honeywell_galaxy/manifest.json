@@ -1,0 +1,14 @@
+{
+  "domain": "honeywell_galaxy",
+  "name": "Galaxy SIA",
+  "version": "1.0.0",
+  "config_flow": true,
+  "documentation": "https://github.com/claesmathias/galaxy-sia-hacs",
+  "issue_tracker": "https://github.com/claesmathias/galaxy-sia-hacs/issues",
+  "codeowners": [
+    "@claesmathias"
+  ],
+  "iot_class": "local_polling",
+  "requirements": [],
+  "dependencies": []
+}

@@ -1,0 +1,448 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Galaxy SIA",
+        "description": "Choose the panel model and address, then the connections to use: SIA Level 4 control (live status and arming; needs the panel's remote-access PIN) and/or passive SIA event reception (the panel reports to Home Assistant). At least one is required. Setup does not contact the panel.",
+        "data": {
+          "model": "Panel model",
+          "panel_ip": "Panel host or IP address",
+          "sia4_enabled": "Enable SIA Level 4 control",
+          "sia4_pin": "SIA4 PIN",
+          "sia4_port": "Panel SIA4 port",
+          "sia_enabled": "Receive SIA events",
+          "account_filter": "Allowed SIA account numbers (optional)",
+          "event_port": "SIA event port",
+          "heartbeat_port": "SIA heartbeat port"
+        },
+        "data_description": {
+          "model": "Creates every zone and output this model supports (maximum, including expansion RIOs and the trigger module). Choose \"Not listed\" to show only configured zones/outputs and those the panel reports.",
+          "sia4_pin": "The panel's remote-access PIN; the factory default is 543210. Change it from the default before relying on SIA4, because the link is unencrypted.",
+          "sia_enabled": "Home Assistant listens on the event and heartbeat ports for reports the panel sends. Set the panel's SIA reporting to this host."
+        }
+      }
+    },
+    "error": {
+      "required": "This field is required.",
+      "sia_required": "Enable SIA reception to receive live notifications.",
+      "invalid_notify_service": "Choose persistent_notification.create or a notify.mobile_app action. Use the SIA automation event for notify entities requiring a target.",
+      "invalid_notify_codes": "Enter two-letter SIA codes separated by spaces, for example BA FA TA.",
+      "ports_conflict": "SIA-server and IP-check need different ports when IP-check is enabled.",
+      "invalid_port": "Enter a port from 1 to 65535.",
+      "duplicate_priority_code": "A SIA code is assigned to more than one priority.",
+      "invalid_priority": "Select a priority between 1 and 5, or By event code.",
+      "invalid_listen_ip": "Enter a local IPv4 or IPv6 listener address.",
+      "invalid_device_mode": "Choose notification actions, all devices or selected devices.",
+      "no_mobile_devices": "No Companion app notification devices are registered. Set up the Home Assistant app and allow notifications first.",
+      "select_mobile_devices": "Select at least one registered mobile device. Remove unavailable devices or register them again in the Companion app.",
+      "invalid_watchdog_threshold": "Choose a heartbeat multiplier between 1.1 and 10.",
+      "invalid_notify_retries": "Choose an integer retry count from 0 to 10.",
+      "invalid_delivery_settings": "Enter valid heartbeat and retry settings.",
+      "invalid_account_filter": "Enter 4–8 digit account numbers separated by commas, or leave the field empty.",
+      "invalid_sia4_pin": "The SIA4 PIN must be digits only.",
+      "sia4_pin_required": "Enter the SIA4 PIN to enable SIA Level 4 control.",
+      "no_connection": "Enable SIA Level 4 control, SIA event reception, or both."
+    },
+    "abort": {
+      "already_configured": "This panel is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Galaxy SIA settings",
+        "description": "Choose a section. Saving settings reloads the integration.",
+        "menu_options": {
+          "connection": "Panel",
+          "zone_names": "Zone names",
+          "output_names": "Output names",
+          "sia4": "SIA Level 4 control",
+          "notifications": "SIA notifications",
+          "priorities": "Event priorities"
+        }
+      },
+      "connection": {
+        "title": "Panel",
+        "description": "The panel model and address. The address is used for SIA Level 4 control.",
+        "data": {
+          "model": "Panel model",
+          "panel_ip": "Panel host or IP address"
+        },
+        "data_description": {
+          "model": "Creates every zone and output this model supports (maximum, including expansion RIOs and the trigger module). Choose \"Not listed\" to show only configured zones/outputs and those the panel reports."
+        }
+      },
+      "notifications": {
+        "title": "SIA notifications",
+        "description": "{mobile_device_status}\n\nConfigure local SIA reception and notification delivery separately. Enter the receiver ports configured in the panel. Reports from any account are accepted unless you list allowed accounts. By-event priority uses the Event priorities menu. Critical alerts require explicit opt-in and phone permissions. Choose all registered Companion app devices or select individual devices. All devices includes new devices as they register. Notification actions are used only in the existing-settings mode.",
+        "data": {
+          "sia_enabled": "Enable SIA event reception",
+          "account_filter": "Allowed SIA account numbers (optional)",
+          "listen_ip": "SIA listener address",
+          "event_port": "SIA-server TCP port",
+          "heartbeat_port": "IP-check TCP port",
+          "notifications_enabled": "Enable notification delivery",
+          "notify_services": "Notification actions (e.g. notify.mobile_app_phone)",
+          "notify_categories": "Event categories to notify",
+          "notify_codes": "Only these SIA codes (spaces or commas; empty means all)",
+          "notify_title": "Notification title",
+          "site_name": "Site name",
+          "ip_check_enabled": "Enable IP-check (heartbeat) server",
+          "notify_priority": "Notification priority",
+          "notify_default_priority": "Priority for unlisted event codes",
+          "notify_critical": "Allow priority 5 critical alerts on iPhone (can bypass mute / Focus)",
+          "notify_device_mode": "Send notifications to",
+          "notify_devices": "Selected mobile devices",
+          "watchdog_enabled": "Monitor missing SIA heartbeats",
+          "watchdog_threshold": "Heartbeat timeout multiplier",
+          "watchdog_notify": "Notify when SIA heartbeat connection is lost or restored",
+          "event_heartbeat_enabled": "Monitor RX [HEARTBT.] event heartbeats",
+          "notify_retries": "Retry failed notification deliveries (0 disables retries)"
+        },
+        "data_description": {
+          "notify_device_mode": "Select Selected mobile devices to use the picker below, or All mobile devices to send to every registered Companion app destination.",
+          "notify_devices": "Choose your iPhone here after registering the Companion app with this Home Assistant server. This list is used only in Selected mobile devices mode.",
+          "watchdog_threshold": "Declare a path lost after this multiple of its advertised heartbeat interval. Monitoring starts on the first valid heartbeat.",
+          "watchdog_notify": "Uses your notification destinations and master delivery setting, independently of event category/code filters. Lost priority: 4; restored: 2.",
+          "event_heartbeat_enabled": "Consume OLD_EVENT RX messages starting with [HEARTBT.], reading HH:MM or va minutes as the interval.",
+          "notify_retries": "Retry only failed destinations after 1, 2, 4, 8, then up to 15 minutes. Retries are held in memory and stop on reload.",
+          "account_filter": "Leave empty to accept reports from any account. To accept only some panels, enter one or more 4–8 digit account numbers separated by commas."
+        }
+      },
+      "priorities": {
+        "title": "Event priorities",
+        "description": "Choose which events belong to each priority level. Each list is searchable by code or name, for example \"BA\" or \"Burglary\"; to move an event to another level, remove it here and add it there. An event can be at only one level. You can also type a two-letter SIA code that isn't listed. These lists apply when priority is set to By event code; unlisted events use the fallback selected in SIA notifications.",
+        "data": {
+          "notify_priority_1": "1 — Very low",
+          "notify_priority_2": "2 — Low",
+          "notify_priority_3": "3 — Normal",
+          "notify_priority_4": "4 — High",
+          "notify_priority_5": "5 — Urgent (critical on iPhone when allowed)"
+        },
+        "data_description": {
+          "notify_priority_1": "Silent on iPhone (passive).",
+          "notify_priority_2": "Silent on iPhone (passive), e.g. tests and autotests.",
+          "notify_priority_3": "Normal notification, e.g. set and unset.",
+          "notify_priority_4": "Time-sensitive on iPhone, high priority on Android.",
+          "notify_priority_5": "Time-sensitive, or a critical alert that bypasses mute/Focus when allowed in SIA notifications."
+        }
+      },
+      "sia4": {
+        "title": "SIA Level 4 control",
+        "description": "Direct control over the panel's SIA Level 4 port (TCP 10005). Provides fast arming, group, zone and output status, and optional panel clock sync. The PIN is the panel's remote-access PIN; the factory default is 543210. Change it from the default before relying on SIA4, because the link is unencrypted. Leave the PIN blank to keep the stored one.",
+        "data": {
+          "sia4_enabled": "Enable SIA Level 4 control",
+          "sia4_pin": "SIA4 PIN (blank keeps the stored PIN)",
+          "sia4_port": "Panel SIA4 port",
+          "sia4_interval": "Status poll interval (seconds)",
+          "sia4_zone_alarm": "Poll zone alarm status",
+          "sia4_zone_omit": "Poll zone omit status",
+          "sia4_time_sync": "Sync Home Assistant time to the Galaxy panel",
+          "sia4_time_sync_interval": "Time sync interval (seconds)",
+          "sia4_time_tolerance": "Time sync tolerance (seconds)"
+        },
+        "data_description": {
+          "sia4_pin": "Factory default: 543210."
+        }
+      },
+      "zone_names": {
+        "title": "Zone names",
+        "description": "Name each of the {count} zones. Leave a field empty to use the panel's name or the default label. Zones added with \"Add zone\" keep their label when the field is empty."
+      },
+      "output_names": {
+        "title": "Output names",
+        "description": "Name each of the {count} outputs. Leave a field empty to use the default label. Outputs added with \"Add output\" keep their label when the field is empty."
+      }
+    },
+    "error": {
+      "required": "This field is required.",
+      "sia_required": "Enable SIA reception to receive live notifications.",
+      "invalid_notify_service": "Choose persistent_notification.create or a notify.mobile_app action. Use the SIA automation event for notify entities requiring a target.",
+      "invalid_notify_codes": "Enter two-letter SIA codes separated by spaces, for example BA FA TA.",
+      "ports_conflict": "SIA-server and IP-check need different ports when IP-check is enabled.",
+      "invalid_port": "Enter a port from 1 to 65535.",
+      "duplicate_priority_code": "A SIA code is assigned to more than one priority.",
+      "invalid_priority": "Select a priority between 1 and 5, or By event code.",
+      "invalid_listen_ip": "Enter a local IPv4 or IPv6 listener address.",
+      "invalid_device_mode": "Choose notification actions, all devices or selected devices.",
+      "no_mobile_devices": "No Companion app notification devices are registered. Set up the Home Assistant app and allow notifications first.",
+      "select_mobile_devices": "Select at least one registered mobile device. Remove unavailable devices or register them again in the Companion app.",
+      "invalid_watchdog_threshold": "Choose a heartbeat multiplier between 1.1 and 10.",
+      "invalid_notify_retries": "Choose an integer retry count from 0 to 10.",
+      "invalid_delivery_settings": "Enter valid heartbeat and retry settings.",
+      "invalid_sia4_pin": "The SIA4 PIN must be digits only.",
+      "sia4_pin_required": "Enter the SIA4 PIN to enable SIA Level 4 control.",
+      "invalid_account_filter": "Enter 4–8 digit account numbers separated by commas, or leave the field empty.",
+      "no_connection": "Enable SIA Level 4 control, SIA event reception, or both."
+    }
+  },
+  "services": {
+    "arm_away": {
+      "name": "Full set",
+      "description": "Fully set a group over SIA Level 4 control.",
+      "fields": {
+        "entry_id": {
+          "name": "Panel entry ID",
+          "description": "Required when more than one Galaxy panel is configured."
+        },
+        "group": {
+          "name": "Group",
+          "description": "A–Z or G27–G32. Defaults to A (wire group zero)."
+        }
+      }
+    },
+    "arm_home": {
+      "name": "Part set",
+      "description": "Part set a group over SIA Level 4 control.",
+      "fields": {
+        "entry_id": {
+          "name": "Panel entry ID",
+          "description": "Required when more than one Galaxy panel is configured."
+        },
+        "group": {
+          "name": "Group",
+          "description": "A–Z or G27–G32. Defaults to A (wire group zero)."
+        }
+      }
+    },
+    "disarm": {
+      "name": "Unset",
+      "description": "Unset a group over SIA Level 4 control.",
+      "fields": {
+        "entry_id": {
+          "name": "Panel entry ID",
+          "description": "Required when more than one Galaxy panel is configured."
+        },
+        "group": {
+          "name": "Group",
+          "description": "A–Z or G27–G32. Defaults to A (wire group zero)."
+        }
+      }
+    }
+  },
+  "issues": {
+    "receiver_port_in_use": {
+      "title": "SIA receiver port {address} is already in use",
+      "description": "The Galaxy SIA receiver could not listen on {address} because another program or container already uses that port (for example a standalone SIA-Server, another receiver, or a Docker port mapping). Passive SIA Level 3 reception is off; SIA Level 4 control keeps working.\n\nFix it by stopping the other service, or open the integration options → SIA notifications and choose a free SIA event port or IP-check port (and point the panel's report destination at the new port). The integration retries when it reloads."
+    },
+    "receiver_port_failed": {
+      "title": "SIA receiver could not listen on {address}",
+      "description": "The Galaxy SIA receiver could not open {address}. Check that the listen address exists on this host and that Home Assistant may bind the port. Passive SIA Level 3 reception is off; SIA Level 4 control keeps working."
+    },
+    "connection_lost_sia4": {
+      "title": "{name}: SIA Level 4 connection to the panel lost",
+      "description": "Home Assistant has not been able to poll the Galaxy panel at {address} over SIA Level 4 for about two minutes. Live zone, group and output states and SIA4 arming stay unavailable until it reconnects. The integration keeps reconnecting, and this message clears itself once a poll succeeds.\n\nCheck that the panel and its Ethernet module are powered and on the network, that the panel's IP address in the integration settings is still right, and that the SIA4 PIN under Configure is still valid."
+    },
+    "connection_lost_sia3": {
+      "title": "{name}: SIA heartbeats from the panel stopped",
+      "description": "The Galaxy panel has stopped sending its heartbeats to Home Assistant, so the panel or its network link may be down. Passive SIA Level 3 alarm reports may not arrive until it is back. This message clears itself when the next heartbeat arrives.\n\nCheck that the panel and its Ethernet module are powered and on the network, and that its report destination still points at this Home Assistant host and port."
+    },
+    "no_connection": {
+      "title": "{name}: no panel connection is switched on",
+      "description": "This Galaxy entry has neither SIA Level 4 control nor the SIA receiver switched on, so its entities stay unavailable.\n\nOpen the integration options and switch on SIA Level 4 (with its PIN), the SIA receiver, or both. This message clears itself once one of them is on."
+    }
+  },
+  "config_subentries": {
+    "zone": {
+      "initiate_flow": {
+        "user": "Add zone"
+      },
+      "entry_type": "Zone",
+      "step": {
+        "user": {
+          "title": "Add zone",
+          "description": "Enter the zone as programmed on the panel. Only configured zones get entities in Home Assistant.",
+          "data": {
+            "address": "Address",
+            "label": "Display label",
+            "function": "Function",
+            "module": "Module"
+          },
+          "data_description": {
+            "address": "The 4-digit zone address as shown on the panel, e.g. 1001 or 1018.",
+            "label": "The name Home Assistant shows, e.g. the name on the panel printout.",
+            "function": "The zone's programmed function, as shown on the panel. Pick one or type your own.",
+            "module": "Where the zone is wired: the panel board, an RIO, or a keypad."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit zone {address}",
+          "description": "The address can't be changed. To use another address, delete this zone and add it again.",
+          "data": {
+            "label": "Display label",
+            "function": "Function",
+            "module": "Module"
+          },
+          "data_description": {
+            "label": "The name Home Assistant shows, e.g. the name on the panel printout.",
+            "function": "The zone's programmed function, as shown on the panel. Pick one or type your own.",
+            "module": "Where the zone is wired: the panel board, an RIO, or a keypad."
+          }
+        }
+      },
+      "error": {
+        "invalid_address": "Enter the 4-digit zone address as shown on the panel, for example 1001 or 1018.",
+        "already_configured": "This zone address is already configured.",
+        "label_required": "Enter a display label."
+      },
+      "abort": {
+        "reconfigure_successful": "The zone was updated."
+      }
+    },
+    "output": {
+      "initiate_flow": {
+        "user": "Add output"
+      },
+      "entry_type": "Output",
+      "step": {
+        "user": {
+          "title": "Add output",
+          "description": "Enter the output as programmed on the panel. Only configured outputs get entities in Home Assistant.",
+          "data": {
+            "address": "Address",
+            "label": "Display label",
+            "function": "Function",
+            "module": "Module",
+            "polarity": "Polarity"
+          },
+          "data_description": {
+            "address": "Output address as shown on the panel, e.g. 1001, 0601 or *99.",
+            "label": "The name Home Assistant shows, e.g. the name on the panel printout.",
+            "function": "The output's programmed function, as shown on the panel. Pick one or type your own.",
+            "module": "Where the output is wired: the panel board, an RIO, or a keypad.",
+            "polarity": "POS (normally +12 V, active at 0 V) or NEG (normally 0 V, active at +12 V), as programmed in menu 53."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit output {address}",
+          "description": "The address can't be changed. To use another address, delete this output and add it again.",
+          "data": {
+            "label": "Display label",
+            "function": "Function",
+            "module": "Module",
+            "polarity": "Polarity"
+          },
+          "data_description": {
+            "label": "The name Home Assistant shows, e.g. the name on the panel printout.",
+            "function": "The output's programmed function, as shown on the panel. Pick one or type your own.",
+            "module": "Where the output is wired: the panel board, an RIO, or a keypad.",
+            "polarity": "POS (normally +12 V, active at 0 V) or NEG (normally 0 V, active at +12 V), as programmed in menu 53."
+          }
+        }
+      },
+      "error": {
+        "invalid_address": "Enter an output address such as 1001 or 0601, or a keypad output such as *99.",
+        "already_configured": "This output address is already configured.",
+        "label_required": "Enter a display label."
+      },
+      "abort": {
+        "reconfigure_successful": "The output was updated."
+      }
+    }
+  },
+  "entity": {
+    "alarm_control_panel": {
+      "group": {
+        "name": "Group {group}"
+      }
+    },
+    "binary_sensor": {
+      "zone_alarm": {
+        "name": "Alarm"
+      },
+      "zone_tamper": {
+        "name": "Tamper"
+      },
+      "zone_omitted": {
+        "name": "Omitted"
+      },
+      "zone_trouble": {
+        "name": "Trouble"
+      },
+      "ac_power": {
+        "name": "AC Power"
+      },
+      "battery": {
+        "name": "Battery"
+      },
+      "connectivity": {
+        "name": "Connectivity"
+      },
+      "sia_connectivity": {
+        "name": "SIA Connectivity"
+      },
+      "sia4_connectivity": {
+        "name": "SIA4 Connectivity"
+      }
+    },
+    "device_tracker": {
+      "panel": {
+        "name": "Panel"
+      }
+    },
+    "sensor": {
+      "last_event": {
+        "name": "Last Event"
+      },
+      "panel_time": {
+        "name": "Panel Time"
+      },
+      "panel_version": {
+        "name": "Panel Version"
+      },
+      "time_drift": {
+        "name": "Time Drift"
+      },
+      "last_heartbeat": {
+        "name": "Last Heartbeat"
+      },
+      "event_count": {
+        "name": "Event Count"
+      }
+    },
+    "switch": {
+      "zone_omit": {
+        "name": "Omit"
+      }
+    }
+  },
+  "selector": {
+    "model": {
+      "options": {
+        "none": "Not listed (only configured and reported points)",
+        "flex_20": "Galaxy Flex 20 (20 zones, 15 outputs)",
+        "flex_50": "Galaxy Flex 50 (52 zones, 31 outputs)",
+        "flex_100": "Galaxy Flex 100 (100 zones, 55 outputs)"
+      }
+    }
+  },
+  "exceptions": {
+    "setup_failed": {
+      "message": "Could not initialize the Galaxy SIA connections; check the settings"
+    },
+    "unknown_entry": {
+      "message": "Select a configured Galaxy SIA entry_id"
+    },
+    "entry_not_loaded": {
+      "message": "The Galaxy panel entry is not loaded; check it on the integration page"
+    },
+    "night_set_sia4": {
+      "message": "Night setting has no confirmed SIA4 command; use the panel keypad"
+    },
+    "sia4_mode_unsupported": {
+      "message": "Night and forced setting have no confirmed SIA4 command; use the panel keypad"
+    },
+    "sia4_command_unconfirmed": {
+      "message": "Panel did not confirm the SIA4 command; check the panel and connection"
+    },
+    "sia4_command_failed": {
+      "message": "Galaxy SIA4 command failed; check the panel and SIA4 connection"
+    },
+    "control_needs_sia4": {
+      "message": "Enable SIA Level 4 control in the integration options to arm or unset"
+    },
+    "omit_use_keypad": {
+      "message": "Omitting zones has no confirmed SIA command; use the panel keypad"
+    }
+  }
+}

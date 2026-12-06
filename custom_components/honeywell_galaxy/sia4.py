@@ -1,0 +1,465 @@
+"""Galaxy SIA Level 4 control protocol (TCP 10005).
+
+A plaintext SIA DC-03 block protocol. It is unrelated to the SIA DC-09
+``"SIA-DCS"``/CRC-16 format.
+The panel must have SIA4 control enabled for Ethernet, with encryption for SIA
+control switched off.
+
+Block layout::
+
+    +--------+----------+----------------+----------+
+    | header | function |  data (N)      | checksum |
+    +--------+----------+----------------+----------+
+     header:   bit7 = 0, bit6 = acknowledge-request (always set), bits5-0 = N
+     function: one ASCII byte
+     data:     0-63 bytes
+     checksum: 0xFF XOR every preceding byte
+
+An empty block is three bytes, e.g. ``40 38 87`` (function ``8``, N = 0).
+
+Session: the client connects and speaks first; the panel never sends
+unsolicited blocks. Exchanges are strictly one request, one reply. The login
+is ``? <PIN>*1`` and is answered by ``@`` (e.g. ``AL4B15``); the PIN is the
+panel's six-digit remote-access PIN, sent in cleartext.
+
+Reads are answered with the same function code, the echoed request, ``*`` and
+the (possibly binary) result. Writes are answered with an empty ``8`` block.
+
+=========  ====  ====================  ========================================
+Command    Fn    Request               Result
+=========  ====  ====================  ========================================
+version    X     ``VN``                16 ASCII chars, e.g. ``FLEX-020  V.3.52``
+clock      X     ``TD``                7 bytes: hh mm DD MM YYYY(u16be) ss
+set clock  X     ``TD*<7 bytes>``      ``8`` or an echoed ``TD*`` (both accepted)
+zones      X     ``ZS1``               10-byte bitmap, 1 = open/tamper/mask/fault
+zone attr  X     ``ZS101``/``ZS501``   10-byte bitmaps: zone alarm / zone omit
+groups     C     ``SA92``              one ASCII digit per group, see below
+alarms     C     ``SA91``              per group: 0 normal, 1 alarm, 2 reset
+outputs    C     ``OR1000``            3-byte bitmap, 1 = on
+set group  C     ``SA<g>*<v>``         ``8``; v = 0 unset, 1 full, 2 part set
+=========  ====  ====================  ========================================
+
+Bitmaps: byte *n* is RIO *n* on line 1 and bit *k* (LSB first) is point *k+1*,
+so address ``1RRP`` is byte ``RR``, bit ``P-1`` (see :func:`decode_bitmap`).
+
+``SA92`` digits: 0 not ready, 1 set, 2 part set, 3 ready, 4 time locked.
+
+Only the commands above are sent. Night, forced set, reset and abort (group
+values 3-5) and output or zone control have no confirmed encoding. Logins and
+reads leave no entry in the panel's event log; a clock write logs R.TIMESET.
+
+Security: anyone who can reach port 10005 and knows the PIN can unset the
+panel, so restrict SIA4 to Home Assistant's address on the panel. The login
+block embeds the PIN, and transport exceptions can echo request bytes, so this
+module never logs a built block or a transport error message.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Optional
+
+_LOGGER = logging.getLogger(__name__)
+
+# Function codes (ASCII)
+FN_LOGIN = 0x3F  # '?'  client -> panel
+FN_LOGIN_REPLY = 0x40  # '@'  panel -> client
+FN_CONTROL = 0x43  # 'C'  group/output commands
+FN_EXTENDED = 0x58  # 'X'  zone status, version, time/date
+FN_ACK = 0x38  # '8'  empty acknowledge (after a write)
+FN_REJECT = 0x39  # '9'  reject
+
+ACK_BIT = 0x40  # acknowledge-request flag, set on every block
+STAR = 0x2A  # '*' separator between command and value/result
+
+# Group command values for SA<g>*<v>. Only 0-2 are sent (see sia4_runtime).
+GROUP_UNSET = 0
+GROUP_FULL_SET = 1
+GROUP_PART_SET = 2
+GROUP_RESET = 3
+GROUP_ABORT = 4
+GROUP_FORCE_SET = 5
+
+
+def _fn(function: int) -> str:
+    """Printable function code for logs (e.g. 'C', 'X', '?')."""
+    return chr(function) if 0x20 <= function < 0x7F else f"0x{function:02x}"
+
+
+class SIA4Error(Exception):
+    """A SIA4 protocol or transport failure (never carries credential bytes)."""
+
+
+class SIA4RejectError(SIA4Error):
+    """The panel rejected a command (reject block, or no acknowledge)."""
+
+
+def build_block(function: int, data: bytes) -> bytes:
+    """Frame one SIA4 block. ``data`` must be at most 63 bytes."""
+    if not 0 <= len(data) <= 0x3F:
+        raise ValueError("SIA4 data length out of range")
+    header = ACK_BIT | len(data)
+    body = bytes((header, function)) + data
+    checksum = 0xFF
+    for byte in body:
+        checksum ^= byte
+    return body + bytes((checksum,))
+
+
+def parse_block(buffer: bytes) -> Optional[tuple[int, bytes, bytes]]:
+    """Parse the first block in ``buffer``.
+
+    Returns ``(function, data, remainder)`` or ``None`` when more bytes are
+    needed. Raises :class:`SIA4Error` on a checksum mismatch.
+    """
+    if len(buffer) < 3:
+        return None
+    length = buffer[0] & 0x3F
+    total = length + 3
+    if len(buffer) < total:
+        return None
+    frame = buffer[:total]
+    checksum = 0xFF
+    for byte in frame[:-1]:
+        checksum ^= byte
+    if checksum != frame[-1]:
+        raise SIA4Error("SIA4 checksum mismatch")
+    return frame[1], frame[2:-1], buffer[total:]
+
+
+def _split_result(data: bytes) -> tuple[bytes, bytes]:
+    """Split an echoed reply ``COMMAND * RESULT`` into (command, result)."""
+    star = data.find(STAR)
+    if star < 0:
+        return data, b""
+    return data[:star], data[star + 1 :]
+
+
+def build_login(pin: str) -> bytes:
+    """Build the login block ``? <PIN>*1``. Caller keeps the PIN short-lived."""
+    if not pin or not pin.isascii() or not pin.isdigit():
+        raise ValueError("SIA4 PIN must be ASCII digits")
+    return build_block(FN_LOGIN, pin.encode("ascii") + b"*1")
+
+
+def build_group_command(group: int, value: int) -> bytes:
+    """Build ``C SA<group>*<value>`` for arm/unset/part set."""
+    if not 1 <= group <= 32:
+        raise ValueError("SIA4 group out of range")
+    if value not in range(6):
+        raise ValueError("SIA4 group command value out of range")
+    data = b"SA%d*%d" % (group, value)
+    return build_block(FN_CONTROL, data)
+
+
+def build_read(command: bytes, *, extended: bool) -> bytes:
+    """Build a read request for one of the poll commands."""
+    return build_block(FN_EXTENDED if extended else FN_CONTROL, command)
+
+
+def encode_td(when: datetime) -> bytes:
+    """Encode a panel clock value as the 7-byte TD payload (local time)."""
+    year = when.year
+    return bytes(
+        (
+            when.hour,
+            when.minute,
+            when.day,
+            when.month,
+            (year >> 8) & 0xFF,
+            year & 0xFF,
+            when.second,
+        )
+    )
+
+
+def build_time_write(when: datetime) -> bytes:
+    """Build ``X TD*<7 bytes>`` to set the panel clock."""
+    return build_block(FN_EXTENDED, b"TD*" + encode_td(when))
+
+
+def decode_td(payload: bytes) -> Optional[tuple[int, int, int, int, int, int]]:
+    """Decode a TD result into (year, month, day, hour, minute, second)."""
+    if len(payload) < 7:
+        return None
+    hour, minute, day, month = payload[0], payload[1], payload[2], payload[3]
+    year = (payload[4] << 8) | payload[5]
+    second = payload[6]
+    if not (1 <= month <= 12 and 1 <= day <= 31 and hour < 24 and minute < 60):
+        return None
+    return year, month, day, hour, minute, second
+
+
+def decode_bitmap(result: bytes, *, line: int = 1) -> set[int]:
+    """Decode a zone/output bitmap into a set of ``1RRZ`` style addresses.
+
+    Byte ``n`` is RIO ``n``; bit ``k`` (LSB first) is input/output ``k+1``.
+    Address = ``line*1000 + rio*10 + position`` (confirmed for line 1).
+    """
+    active: set[int] = set()
+    for rio, byte in enumerate(result):
+        for bit in range(8):
+            if byte & (1 << bit):
+                active.add(line * 1000 + rio * 10 + (bit + 1))
+    return active
+
+
+def bitmap_addresses(count_rios: int = 10, *, line: int = 1) -> list[int]:
+    """All addresses a 10-byte bitmap can represent, in order."""
+    return [line * 1000 + rio * 10 + (bit + 1) for rio in range(count_rios) for bit in range(8)]
+
+
+def decode_group_digits(result: bytes) -> list[int]:
+    """Decode an ``SA9x`` reply (one ASCII digit per group, A1 first)."""
+    return [byte - 0x30 for byte in result if 0x30 <= byte <= 0x39]
+
+
+# Group readiness/state digits returned by SA92.
+GROUP_STATE_NOT_READY = 0
+GROUP_STATE_SET = 1
+GROUP_STATE_PART_SET = 2
+GROUP_STATE_READY = 3
+GROUP_STATE_TIME_LOCKED = 4
+
+
+@dataclass
+class SIA4Poll:
+    """A decoded snapshot from one poll cycle."""
+
+    zones_open: set[int] = field(default_factory=set)
+    zone_alarm: set[int] = field(default_factory=set)
+    zone_omit: set[int] = field(default_factory=set)
+    outputs_on: set[int] = field(default_factory=set)
+    group_state: list[int] = field(default_factory=list)
+    group_alarm: list[int] = field(default_factory=list)
+    version: str = ""
+
+
+def interpret_group_state(value: int) -> tuple[bool, bool]:
+    """Return (armed, part_set) for an SA92 digit."""
+    if value == GROUP_STATE_SET:
+        return True, False
+    if value == GROUP_STATE_PART_SET:
+        return True, True
+    return False, False
+
+
+# Poll commands sent each cycle. The zone-attribute polls (ZS101/ZS501) are
+# only sent when their option is enabled.
+POLL_ZONE_STATE = b"ZS1"
+POLL_ZONE_ALARM = b"ZS101"
+POLL_ZONE_OMIT = b"ZS501"
+POLL_GROUP_STATE = b"SA92"
+POLL_GROUP_ALARM = b"SA91"
+POLL_OUTPUTS = b"OR1000"
+CMD_VERSION = b"VN"
+CMD_TIME = b"TD"
+
+
+class SIA4Connection:
+    """One framed, plaintext TCP connection to the panel's SIA4 port.
+
+    Exchanges are strictly request/reply: the caller sends one block and awaits
+    the matching reply. The panel acknowledges writes with an empty '8' block.
+    """
+
+    def __init__(self, host: str, port: int, *, timeout: float = 8.0):
+        self._host, self._port = host.strip(), port
+        self._timeout = timeout
+        self._reader: Optional[asyncio.StreamReader] = None
+        self._writer: Optional[asyncio.StreamWriter] = None
+        self._buffer = b""
+        self._lock = asyncio.Lock()
+
+    @property
+    def connected(self) -> bool:
+        return self._writer is not None and not self._writer.is_closing()
+
+    async def connect(self) -> None:
+        _LOGGER.debug("SIA4 opening TCP connection to %s:%s", self._host, self._port)
+        try:
+            self._reader, self._writer = await asyncio.wait_for(
+                asyncio.open_connection(self._host, self._port), self._timeout
+            )
+        except (OSError, asyncio.TimeoutError) as exc:
+            # Never echo the transport message; it can carry request bytes.
+            _LOGGER.debug("SIA4 TCP connect failed (%s)", type(exc).__name__)
+            raise SIA4Error(f"SIA4 connect failed ({type(exc).__name__})") from None
+        self._buffer = b""
+
+    async def close(self) -> None:
+        writer, self._writer, self._reader = self._writer, None, None
+        if writer is None:
+            return
+        try:
+            writer.close()
+            await asyncio.wait_for(writer.wait_closed(), timeout=1)
+        except (OSError, asyncio.TimeoutError, asyncio.CancelledError):
+            pass
+
+    async def _read_block(self) -> tuple[int, bytes]:
+        while True:
+            parsed = parse_block(self._buffer)
+            if parsed is not None:
+                function, data, self._buffer = parsed
+                return function, data
+            if self._reader is None:
+                raise SIA4Error("SIA4 connection is closed")
+            try:
+                chunk = await asyncio.wait_for(self._reader.read(256), timeout=self._timeout)
+            except asyncio.TimeoutError:
+                raise SIA4Error("SIA4 read timed out") from None
+            except OSError as exc:
+                raise SIA4Error(f"SIA4 read failed ({type(exc).__name__})") from None
+            if not chunk:
+                raise SIA4Error("SIA4 connection closed by panel")
+            self._buffer += chunk
+
+    async def exchange(self, block: bytes) -> tuple[int, bytes]:
+        """Send one block and return the next (function, data) reply."""
+        async with self._lock:
+            if self._writer is None:
+                raise SIA4Error("SIA4 connection is closed")
+            # Log the function and length only. The login block's payload is the
+            # PIN, so the raw block bytes are never logged.
+            _LOGGER.debug("SIA4 → fn=%s len=%d", _fn(block[1]), len(block) - 3)
+            try:
+                self._writer.write(block)
+                await asyncio.wait_for(self._writer.drain(), timeout=self._timeout)
+            except (OSError, asyncio.TimeoutError) as exc:
+                raise SIA4Error(f"SIA4 write failed ({type(exc).__name__})") from None
+            function, data = await self._read_block()
+            _LOGGER.debug("SIA4 ← fn=%s len=%d", _fn(function), len(data))
+            return function, data
+
+
+class SIA4Client:
+    """High-level SIA4 operations over a persistent connection.
+
+    The PIN is held only to re-authenticate on reconnect; it is never logged.
+    """
+
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        *,
+        timeout: float = 8.0,
+        connection_factory=None,
+    ):
+        self._host, self._port = host, port
+        self._timeout = timeout
+        # Resolve lazily so tests can patch SIA4Connection on the module.
+        self._factory = connection_factory or SIA4Connection
+        self._pin: Optional[str] = None
+        self._conn: Optional[SIA4Connection] = None
+        self.version = ""
+
+    def set_pin(self, pin: str) -> None:
+        if not pin or not str(pin).isascii() or not str(pin).isdigit():
+            raise ValueError("SIA4 PIN must be ASCII digits")
+        self._pin = str(pin)
+
+    @property
+    def has_pin(self) -> bool:
+        return self._pin is not None
+
+    @property
+    def connected(self) -> bool:
+        return self._conn is not None and self._conn.connected
+
+    async def connect(self) -> None:
+        """Open the connection and log in."""
+        if self._pin is None:
+            raise SIA4Error("SIA4 PIN is not set")
+        conn = self._factory(self._host, self._port, timeout=self._timeout)
+        await conn.connect()
+        _LOGGER.debug("SIA4 sending login (PIN redacted)")
+        try:
+            function, data = await conn.exchange(build_login(self._pin))
+        except Exception:
+            await conn.close()
+            raise
+        if function != FN_LOGIN_REPLY:
+            await conn.close()
+            _LOGGER.debug("SIA4 login rejected: reply fn=%s", _fn(function))
+            raise SIA4RejectError("SIA4 login was not accepted")
+        self._conn = conn
+        # The reply (e.g. 'AL4B15') carries no credential and is safe to log.
+        _LOGGER.debug("SIA4 login accepted (reply=%r)", data)
+
+    async def close(self) -> None:
+        conn, self._conn = self._conn, None
+        if conn is not None:
+            await conn.close()
+
+    async def _read(self, command: bytes, *, extended: bool) -> bytes:
+        if self._conn is None:
+            raise SIA4Error("SIA4 connection is closed")
+        function, data = await self._conn.exchange(build_read(command, extended=extended))
+        echoed, result = _split_result(data)
+        if echoed != command:
+            raise SIA4Error("SIA4 reply did not echo the request")
+        return result
+
+    async def _write(self, block: bytes) -> None:
+        if self._conn is None:
+            raise SIA4Error("SIA4 connection is closed")
+        function, data = await self._conn.exchange(block)
+        if function == FN_ACK:
+            return
+        if function == FN_REJECT:
+            raise SIA4RejectError("SIA4 command was rejected")
+        # Some writes (e.g. TD) are echoed rather than bare-acknowledged.
+        raise SIA4Error("SIA4 write was not acknowledged")
+
+    async def read_version(self) -> str:
+        self.version = (
+            (await self._read(CMD_VERSION, extended=True)).decode("ascii", "replace").strip()
+        )
+        return self.version
+
+    async def read_time(self):
+        return decode_td(await self._read(CMD_TIME, extended=True))
+
+    async def set_time(self, when: datetime) -> None:
+        # The panel echoes TD writes instead of a bare ack; accept either.
+        if self._conn is None:
+            raise SIA4Error("SIA4 connection is closed")
+        _LOGGER.debug("SIA4 writing panel clock %s", when.isoformat())
+        function, data = await self._conn.exchange(build_time_write(when))
+        if function not in (FN_ACK, FN_EXTENDED):
+            raise SIA4Error("SIA4 time write was not acknowledged")
+
+    async def group_command(self, group: int, value: int) -> None:
+        _LOGGER.debug("SIA4 group command: group=%d value=%d", group, value)
+        await self._write(build_group_command(group, value))
+
+    async def poll(self, *, zone_alarm: bool, zone_omit: bool) -> SIA4Poll:
+        """Run one poll cycle and return the decoded snapshot."""
+        snapshot = SIA4Poll()
+        snapshot.zones_open = decode_bitmap(await self._read(POLL_ZONE_STATE, extended=True))
+        if zone_alarm:
+            snapshot.zone_alarm = decode_bitmap(await self._read(POLL_ZONE_ALARM, extended=True))
+        if zone_omit:
+            snapshot.zone_omit = decode_bitmap(await self._read(POLL_ZONE_OMIT, extended=True))
+        snapshot.group_state = decode_group_digits(
+            await self._read(POLL_GROUP_STATE, extended=False)
+        )
+        snapshot.group_alarm = decode_group_digits(
+            await self._read(POLL_GROUP_ALARM, extended=False)
+        )
+        snapshot.outputs_on = decode_bitmap(await self._read(POLL_OUTPUTS, extended=False))
+        snapshot.version = self.version
+        _LOGGER.debug(
+            "SIA4 poll: groups=%s open=%s alarm=%s omit=%s outputs_on=%s",
+            snapshot.group_state,
+            sorted(snapshot.zones_open),
+            sorted(snapshot.zone_alarm),
+            sorted(snapshot.zone_omit),
+            sorted(snapshot.outputs_on),
+        )
+        return snapshot

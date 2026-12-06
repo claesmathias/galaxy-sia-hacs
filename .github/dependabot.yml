@@ -1,0 +1,23 @@
+# Dependabot version updates. Security alerts and security update PRs are
+# enabled in the repository settings and cover the same manifests.
+#
+# Not covered: the Home Assistant and ruff versions pinned in
+# .github/workflows/validate.yml and compose.yaml; bump those by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Test dependencies (requirements-test.txt); the integration itself has none.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python-tests:
+        patterns: ["*"]

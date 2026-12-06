@@ -1,0 +1,32 @@
+arm_away:
+  fields:
+    group:
+      example: "A"
+      default: "A"
+      selector:
+        text:
+    entry_id:
+      selector:
+        text:
+
+arm_home:
+  fields:
+    group:
+      example: "A"
+      default: "A"
+      selector:
+        text:
+    entry_id:
+      selector:
+        text:
+
+disarm:
+  fields:
+    group:
+      example: "A"
+      default: "A"
+      selector:
+        text:
+    entry_id:
+      selector:
+        text:

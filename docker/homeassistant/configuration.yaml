@@ -1,0 +1,12 @@
+# Minimal test instance. Credentials are entered through the Home Assistant UI.
+homeassistant:
+  name: Galaxy local test
+  time_zone: !env_var TZ
+  unit_system: metric
+
+default_config:
+
+logger:
+  default: warning
+  logs:
+    custom_components.honeywell_galaxy: info
