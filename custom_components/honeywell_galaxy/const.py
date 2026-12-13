@@ -34,13 +34,24 @@ CMD_REJECT = 0x39
 
 # SIA3 event codes that drive group, zone and panel state in GalaxyState.
 # CG is a part set; the others are full sets.
-ARM_CODES = {"CL", "CP", "CS", "CG"}
-DISARM_CODES = {"OP", "OA", "OQ", "OS", "OG", "OR"}
+# Event code meanings follow the Galaxy Flex installer manual, appendix B.
+# CA is an automatic (timed) full set. OR is a system reset after an alarm,
+# not an unset, so it does not change the set state.
+ARM_CODES = {"CL", "CA", "CP", "CS", "CG"}
+DISARM_CODES = {"OP", "OA", "OQ", "OS", "OG"}
 ALARM_CODES = {"BA", "BV", "FA", "PA", "HA", "ZA", "TA", "WA", "GA", "BF", "BL"}
 RESTORE_CODES = {"BR", "FR", "PR", "HR", "ZR", "TR", "WR", "GR", "BH"}
-# IA: a Fault zone (function 44); YP: a PSU Fault zone (function 43).
-TROUBLE_CODES = {"BT", "FT", "ET", "AT", "YT", "ZT", "CI", "XT", "IA", "YP"}
-TROUBLE_RESTORE_CODES = {"BJ", "ER", "AR", "YR", "XR", "IR", "YQ"}
+# Galaxy zone-type letters: B burglary, F fire, G gas, H hold-up, K heat,
+# M medical, P panic, Q emergency, S sprinkler, W water, Z other.
+_ZONE_TYPES = "BFGHKMPQSWZ"
+# xT/xJ: low or high resistance on a zone and its restore. AT/AR mains, YT/YR
+# battery and XT/XR RF battery zones. IA/IR: a Fault zone (function 44).
+# YP: a PSU fault (function 43). CI is kept from the SIA code library.
+TROUBLE_CODES = {f"{t}T" for t in _ZONE_TYPES} | {"AT", "YT", "XT", "IA", "YP", "CI"}
+TROUBLE_RESTORE_CODES = {f"{t}J" for t in _ZONE_TYPES} | {"AR", "YR", "XR", "IR", "YQ"}
+# xB: zone omitted; xU: un-omitted (after re-arm). ZO is kept for older panels.
+OMIT_CODES = {f"{t}B" for t in _ZONE_TYPES} | {"ZO"}
+UNOMIT_CODES = {f"{t}U" for t in _ZONE_TYPES}
 
 # IBM CP437 overrides used by Galaxy panels (Nordic variants)
 CP437_OVERRIDES: dict[int, str] = {

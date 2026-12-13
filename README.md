@@ -225,6 +225,7 @@ These are documented elsewhere but still not tested on a Flex by this project:
 | Do **output functions** (`OR<function>`) work on a Flex? | Off until you turn on the extra commands option, like forced set and zone omit. |
 | What is the byte layout for **switching a single output** on a Flex? | Not implemented; outputs are switched by function number only. |
 | **Abort set** (`SA<g>*4`) | Never sent. |
+| Is the **IP-check heartbeat timestamp** plain UTC? [SIA-Server](https://github.com/ZebMcKayhan/SIA-Server) adds a fixed 15 hours to it to get local time. | Read as UTC for the *panel time* and *time drift* sensors. Untested here; with SIA4 clock sync on, the SIA4 clock read is the reliable drift. |
 
 ### Documentation used
 
@@ -242,6 +243,11 @@ These are documented elsewhere but still not tested on a Flex by this project:
 - [Axxon Galaxy Dimension settings guide](https://docs.axxonsoft.com/confluence/download/attachments/119832656/GalaxySettingsGuide.pdf?api=v2).
 - [SelfMon virtualisation module manual](https://www.selfmon.uk/manuals/LCE-K3/LCE-K3-MANUAL.pdf):
   SIA4 zone and group polling on the Flex.
+- [SIA-Server](https://github.com/ZebMcKayhan/SIA-Server): a Galaxy SIA3 event
+  and IP-check receiver; how a Galaxy Dimension ends a report and how the panel
+  expects an IP-check reply.
+- The Galaxy Flex installer manual, appendix B: the SIA event codes and what
+  each means on a Galaxy.
 
 ## Panel setup
 
@@ -277,7 +283,9 @@ The destination must be the LAN IP of the machine running Home Assistant, not
 
 On a **Galaxy Dimension** the equivalent settings are under **Ethernet/GPRS
 [56.4]**: alarm reporting in `56.4.2` (SIA Level 3 over TCP) and encryption in
-`56.4.9`. These have not been tested on a Dimension.
+`56.4.9`. These have not been tested on a Dimension. A Dimension ends each
+report by closing the connection instead of sending an end-of-data block; the
+receiver applies the events either way.
 
 ### Ports
 

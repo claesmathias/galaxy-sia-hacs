@@ -36,7 +36,7 @@ async def transaction(server, frames, heartbeat=False):
 
 
 @pytest.mark.asyncio
-async def test_repeated_account_commits_both_events_only_at_end():
+async def test_repeated_account_commits_both_events_at_the_end():
     state = GalaxyState()
     server = GalaxySIAServer(state, "127.0.0.1", 0, 0, account="012345")
     frames = [
@@ -53,9 +53,15 @@ async def test_repeated_account_commits_both_events_only_at_end():
     assert state.event_log[1]["ascii"] == ""
     assert not state.zones[1001].alarm
     assert [c.args[0] for c in writer.write.call_args_list] == [_make_ack()] * 6
+    # A Galaxy Dimension ends the report by closing instead of end of data.
     state = GalaxyState()
     server = GalaxySIAServer(state, "127.0.0.1", 0, 0, account="012345")
     await transaction(server, frames[:-1])
+    assert [e["code"] for e in state.event_log] == ["BA", "BR"]
+    # Cut off in the middle of a block: nothing is applied.
+    state = GalaxyState()
+    server = GalaxySIAServer(state, "127.0.0.1", 0, 0, account="012345")
+    await transaction(server, [*frames[:4], frames[4][:3]])
     assert not state.event_log
 
 
@@ -174,7 +180,7 @@ async def test_event_heartbeat_only_applies_on_completed_transaction():
         state, "127.0.0.1", 0, 0, account="012345", event_heartbeat_enabled=True
     )
     frames = [block(0x23, b"012345"), block(0x4F, b"RX/va5"), block(0x41, b"[HEARTBT.]")]
-    await transaction(server, frames)
+    await transaction(server, [*frames[:2], frames[2][:3]])  # cut off mid-block
     assert not server.watchdog.sources
     try:
         await transaction(server, [*frames, block(0x30)])

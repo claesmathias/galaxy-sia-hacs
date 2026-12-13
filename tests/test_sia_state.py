@@ -62,6 +62,24 @@ class TestPowerAndTrouble:
             s.update_from_event(self._event(restore, zone=1021))
             assert s.zones[1021].trouble is False
 
+    def test_automatic_set_arms_and_system_reset_does_not_unset(self):
+        s = GalaxyState()
+        s.update_from_event(self._event("CA", group="A"))
+        assert s.groups["A"].armed and not s.groups["A"].part_set
+        s.update_from_event(self._event("OR", group="A"))  # system reset
+        assert s.groups["A"].armed
+
+    def test_trouble_codes_of_every_zone_type(self):
+        s = GalaxyState()
+        for trouble, restore in (("FT", "FJ"), ("ZT", "ZJ"), ("PT", "PJ")):
+            s.update_from_event(self._event(trouble, zone=1012))
+            assert s.zones[1012].trouble is True
+            s.update_from_event(self._event(restore, zone=1012))
+            assert s.zones[1012].trouble is False
+        s.update_from_event(self._event("BT", zone=1012))
+        s.update_from_event(self._event("ER", zone=1012))  # module removed: no restore
+        assert s.zones[1012].trouble is True
+
     def test_part_set_flag(self):
         s = GalaxyState()
         s.update_from_event(self._event("CG", group="A"))

@@ -162,11 +162,20 @@ class TestGalaxyStateZoneEvents:
         assert s.zones[1].tamper is False
 
     def test_zone_omit_and_restore(self):
+        """Galaxy reports omit as xB and un-omit as xU (Flex manual, appendix B)."""
         s = GalaxyState()
-        s.update_from_event(self._event("ZO"))
-        assert s.zones[1].omitted is True
+        for omit, unomit in (("BB", "BU"), ("ZB", "ZU"), ("FB", "FU"), ("ZO", "ZU")):
+            s.update_from_event(self._event(omit))
+            assert s.zones[1].omitted is True
+            s.update_from_event(self._event(unomit))
+            assert s.zones[1].omitted is False
+
+    def test_alarm_restore_does_not_unomit(self):
+        s = GalaxyState()
+        s.update_from_event(self._event("ZB"))
+        s.update_from_event(self._event("ZA"))
         s.update_from_event(self._event("ZR"))
-        assert s.zones[1].omitted is False
+        assert s.zones[1].omitted is True and s.zones[1].alarm is False
 
     def test_zone_name_set_from_ascii_only_once(self):
         s = GalaxyState()
@@ -348,8 +357,86 @@ class TestGalaxySIAServerEventHandler:
         finally:
             await srv.stop()
 
+    @pytest.mark.asyncio
+    async def test_report_ended_by_closing_applies_events(self):
+        """A Galaxy Dimension ends a report by closing, without end of data."""
+        state = GalaxyState()
+        port = _find_free_port()
+        srv = GalaxySIAServer(state, "127.0.0.1", port, _find_free_port())
+        await srv.start()
+        try:
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(_build_block(0x23, b"543210"))
+            writer.write(_build_block(0x4E, b"ti11:46/BA1011"))
+            writer.write(_build_block(0x41, b"+INTRUDER"))
+            writer.write(_build_block(0x23, b"543210"))
+            writer.write(_build_block(0x4E, b"ti11:47/TA1012"))
+            await writer.drain()
+            ack = _make_ack()
+            for _ in range(5):
+                assert await asyncio.wait_for(reader.readexactly(len(ack)), timeout=3) == ack
+            writer.close()
+            await writer.wait_closed()
+            for _ in range(50):
+                if 1012 in state.zones:
+                    break
+                await asyncio.sleep(0.02)
+            assert state.zones[1011].alarm is True
+            assert state.zones[1012].tamper is True
+        finally:
+            await srv.stop()
+
+    @pytest.mark.asyncio
+    async def test_close_in_the_middle_of_a_block_applies_nothing(self):
+        state = GalaxyState()
+        port = _find_free_port()
+        srv = GalaxySIAServer(state, "127.0.0.1", port, _find_free_port())
+        await srv.start()
+        try:
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(_build_block(0x23, b"543210"))
+            writer.write(_build_block(0x4E, b"ti11:46/BA1011"))
+            await writer.drain()
+            ack = _make_ack()
+            for _ in range(2):
+                await asyncio.wait_for(reader.readexactly(len(ack)), timeout=3)
+            writer.write(_build_block(0x4E, b"ti11:47/BA1012")[:4])  # half a block
+            await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+            await asyncio.sleep(0.1)
+            assert state.zones == {}
+        finally:
+            await srv.stop()
+
 
 class TestGalaxySIAServerHeartbeatHandler:
+    @pytest.mark.asyncio
+    async def test_heartbeat_connection_is_left_for_the_panel_to_close(self):
+        """Closing first makes the panel report IPCHECK ERR; stop still is quick."""
+        state = GalaxyState()
+        port = _find_free_port()
+        srv = GalaxySIAServer(state, "127.0.0.1", _find_free_port(), port)
+        await srv.start()
+        stopped = False
+        try:
+            packet = _build_heartbeat(account="112233")
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(packet)
+            await writer.drain()
+            assert await asyncio.wait_for(reader.readexactly(HEARTBEAT_LEN), timeout=3) == packet
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(reader.read(1), timeout=0.3)  # still open
+            started = time.monotonic()
+            await asyncio.wait_for(srv.stop(), timeout=5)
+            stopped = True
+            assert time.monotonic() - started < 2
+            assert await asyncio.wait_for(reader.read(1), timeout=3) == b""  # closed by stop
+            writer.close()
+        finally:
+            if not stopped:
+                await srv.stop()
+
     @pytest.mark.asyncio
     async def test_heartbeat_echoed_and_state_updated(self):
         state = GalaxyState()

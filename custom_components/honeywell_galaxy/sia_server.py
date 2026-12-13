@@ -60,10 +60,12 @@ from .const import (
     CMD_REJECT,
     CP437_OVERRIDES,
     DISARM_CODES,
+    OMIT_CODES,
     RESTORE_CODES,
     SIA_EVENT_CODES,
     TROUBLE_CODES,
     TROUBLE_RESTORE_CODES,
+    UNOMIT_CODES,
 )
 from .watchdog import SIAWatchdog
 
@@ -392,9 +394,9 @@ class GalaxyState:
             zone.tamper = True
         elif code == "TR":
             zone.tamper = False
-        if code in ("ZO", "BB"):
+        if code in OMIT_CODES:
             zone.omitted = True
-        elif code in ("ZR", "BU"):
+        elif code in UNOMIT_CODES:
             zone.omitted = False
         if code in TROUBLE_CODES:
             zone.trouble = True
@@ -466,6 +468,8 @@ class GalaxyState:
 
 
 HEARTBEAT_LEN = 26
+# How long to wait for the panel to close an IP-check connection after the echo.
+HEARTBEAT_CLOSE_TIMEOUT = 30
 
 
 def parse_account_filter(text) -> set[int]:
@@ -535,6 +539,8 @@ class GalaxySIAServer:
         self._event_srv = None
         self._hb_srv = None
         self._stopping = False
+        # Open panel connections, closed on stop so unloading never waits on them.
+        self._writers: set = set()
 
     def _allowed(self, account: str) -> bool:
         return self._accounts is None or int(account) in self._accounts
@@ -571,6 +577,11 @@ class GalaxySIAServer:
         for server in (self._event_srv, self._hb_srv):
             if server:
                 server.close()
+        # Since Python 3.12 wait_closed() waits for open connections: close them.
+        for writer in list(self._writers):
+            writer.close()
+        for server in (self._event_srv, self._hb_srv):
+            if server:
                 await server.wait_closed()
         _LOGGER.info("Galaxy SIA receiver stopped")
 
@@ -578,9 +589,13 @@ class GalaxySIAServer:
         """Receive one report: account, events with their text, end of data.
 
         Every valid block is acknowledged. Any invalid or unexpected block is
-        rejected, which ends the connection without applying any event.
+        rejected, which ends the connection without applying any event. The
+        report ends with an end-of-data block, or (as on a Galaxy Dimension)
+        with the panel closing the connection after its last acknowledged block;
+        both apply the events received.
         """
         addr = writer.get_extra_info("peername")
+        self._writers.add(writer)
 
         async def reply(block):
             writer.write(block)
@@ -593,7 +608,22 @@ class GalaxySIAServer:
         try:
             # readexactly handles fragmented and coalesced TCP frames.
             for _ in range(512):
-                header = await asyncio.wait_for(reader.readexactly(2), timeout=15)
+                try:
+                    # A panel may pause for several seconds before ending the report.
+                    header = await asyncio.wait_for(reader.readexactly(2), timeout=20)
+                except asyncio.IncompleteReadError as exc:
+                    if exc.partial or not account or self._stopping:
+                        raise
+                    # Closed between blocks: everything sent was acknowledged.
+                    if event:
+                        pending.append((event, text))
+                    _LOGGER.debug(
+                        "Report from %s ended by closing the connection (%d events)",
+                        addr,
+                        len(pending),
+                    )
+                    self._apply(pending, account)
+                    return
                 if self._stopping:
                     return
                 payload_len = header[0] - 0x40
@@ -646,6 +676,7 @@ class GalaxySIAServer:
         ):
             pass
         finally:
+            self._writers.discard(writer)
             writer.close()
             with contextlib.suppress(OSError):
                 await writer.wait_closed()
@@ -693,8 +724,14 @@ class GalaxySIAServer:
         return True
 
     async def _handle_heartbeat(self, reader, writer):
-        """Receive one IP-check frame and echo it back as the acknowledgement."""
+        """Receive one IP-check frame and echo it back as the acknowledgement.
+
+        The panel closes the connection itself (after about 15 s). Closing it
+        from this side makes the panel report IPCHECK ERR when its IP-check
+        acknowledgement is set to data, so wait for the panel to close.
+        """
         addr = writer.get_extra_info("peername")
+        self._writers.add(writer)
         try:
             data = await asyncio.wait_for(reader.readexactly(HEARTBEAT_LEN), timeout=5)
             if self._stopping or data[0] != 0:
@@ -717,6 +754,8 @@ class GalaxySIAServer:
             writer.write(data)
             await writer.drain()
             _LOGGER.debug("Heartbeat pong sent to %s", addr)
+            if not self._stopping:
+                await asyncio.wait_for(reader.read(1024), timeout=HEARTBEAT_CLOSE_TIMEOUT)
         except (
             asyncio.TimeoutError,
             asyncio.IncompleteReadError,
@@ -725,6 +764,7 @@ class GalaxySIAServer:
         ):
             pass
         finally:
+            self._writers.discard(writer)
             try:
                 writer.close()
                 await writer.wait_closed()

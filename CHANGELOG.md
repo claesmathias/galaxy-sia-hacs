@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.2.1 — 2026-12-13
+
+Fixes to the SIA3 receiver, checked against the Galaxy Flex installer manual's
+event code table and the SIA-Server project:
+
+- **Omitted zones.** A zone is marked omitted on the Galaxy's omit codes (`ZB`,
+  `BB`, `FB` and the other `xB` codes) and un-omitted on `xU`. An alarm restore
+  (`ZR`) no longer clears the omitted state.
+- **Automatic set and system reset.** `CA` is an automatic full set and now sets
+  the group; `OR` is a system reset after an alarm and no longer marks the group
+  unset. Their descriptions are corrected, as are `ER` (module removed) and `ET`
+  (RF NVM fail), and `ER` no longer counts as a trouble restore.
+- **Trouble on every zone type.** Low and high resistance on fire, panic,
+  hold-up and the other zone types (`xT`, restored by `xJ`) turn on the zone's
+  *Trouble* sensor, not only on intruder zones.
+- **Reports ended by closing the connection**, as a Galaxy Dimension does, are
+  applied instead of dropped. A report cut off in the middle of a block is still
+  discarded. The receiver waits 20 seconds for the next block.
+- **IP-check heartbeats** are no longer closed from Home Assistant's side: the
+  panel closes the connection itself, as it reports *IPCHECK ERR* otherwise when
+  its IP-check acknowledgement is set to data.
+- **Unloading** no longer waits for an open panel connection to time out.
+
 ## 1.2.0 — 2026-12-13
 
 - **Fault zones report trouble.** A zone programmed as *Fault* (function 44,
