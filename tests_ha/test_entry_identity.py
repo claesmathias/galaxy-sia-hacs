@@ -9,7 +9,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pytest
 from homeassistant.config_entries import ConfigEntries
 from homeassistant.core import HomeAssistant
-from test_integration import attach, load_registries, make_entry, sia4_runtime
+from test_integration import (
+    attach,
+    load_entity_registry,
+    load_registries,
+    make_entry,
+    sia4_runtime,
+)
 
 from custom_components.honeywell_galaxy import async_setup_entry, async_unload_entry
 from custom_components.honeywell_galaxy.const import (
@@ -54,7 +60,6 @@ def hass_with(tmp_path, entry):
 @pytest.mark.asyncio
 async def test_entities_keep_their_unique_ids(tmp_path):
     from homeassistant.helpers import device_registry as dr
-    from homeassistant.helpers import entity_registry as er
 
     hass = HomeAssistant(str(tmp_path))
     entry = make_entry()
@@ -68,7 +73,7 @@ async def test_entities_keep_their_unique_ids(tmp_path):
     attach(entry, state, sia4=sia4_runtime())
     dr.async_setup(hass)
     await dr.async_load(hass, load_empty=True)
-    await er.async_load(hass, load_empty=True)
+    await load_entity_registry(hass)
     entities = []
     for platform in ("alarm_control_panel", "binary_sensor", "sensor", "switch", "device_tracker"):
         module = importlib.import_module(f"custom_components.honeywell_galaxy.{platform}")

@@ -31,15 +31,24 @@ _ZONE_PREFIX = "_zone_"
 _OUTPUTS_SUFFIX = "_outputs"
 
 
+def galaxy_device_fields(entry) -> dict:
+    """The panel device's registry fields, as keyword arguments.
+
+    A plain dict, so it can be passed to ``async_get_or_create`` without
+    reading a ``DeviceInfo`` as a mapping (deprecated since HA 2026.12).
+    """
+    return {
+        "identifiers": {(DOMAIN, device_identifier(entry))},
+        "name": "Honeywell Galaxy",
+        "manufacturer": MANUFACTURER,
+        "model": MODEL,
+        "configuration_url": f"homeassistant://config/integrations/integration/{DOMAIN}",
+    }
+
+
 def galaxy_device_info(entry) -> DeviceInfo:
     """The panel device: the hub every sub-device is connected through."""
-    return DeviceInfo(
-        identifiers={(DOMAIN, device_identifier(entry))},
-        name="Honeywell Galaxy",
-        manufacturer=MANUFACTURER,
-        model=MODEL,
-        configuration_url=f"homeassistant://config/integrations/integration/{DOMAIN}",
-    )
+    return DeviceInfo(**galaxy_device_fields(entry))
 
 
 def zone_device_identifier(entry, zone: int) -> tuple[str, str]:
@@ -54,22 +63,22 @@ def zone_device_name(state, zone: int) -> str:
     return state.name_for_zone(zone) or f"Zone {zone}"
 
 
-def _connected_through_panel(state, info: DeviceInfo) -> DeviceInfo:
+def _connected_through_panel(state, **fields) -> DeviceInfo:
+    # Passed to the constructor: setting a DeviceInfo key afterwards is
+    # deprecated since HA 2026.12.
     if state.hub_device_id:
-        info["via_device_id"] = state.hub_device_id
-    return info
+        fields["via_device_id"] = state.hub_device_id
+    return DeviceInfo(**fields)
 
 
 def zone_device_info(entry, state, zone: int) -> DeviceInfo:
     """A zone's own device, connected through the panel."""
     return _connected_through_panel(
         state,
-        DeviceInfo(
-            identifiers={zone_device_identifier(entry, zone)},
-            name=zone_device_name(state, zone),
-            manufacturer=MANUFACTURER,
-            model="Zone",
-        ),
+        identifiers={zone_device_identifier(entry, zone)},
+        name=zone_device_name(state, zone),
+        manufacturer=MANUFACTURER,
+        model="Zone",
     )
 
 
@@ -77,12 +86,10 @@ def outputs_device_info(entry, state) -> DeviceInfo:
     """The device grouping all of the panel's outputs."""
     return _connected_through_panel(
         state,
-        DeviceInfo(
-            identifiers={outputs_device_identifier(entry)},
-            name="Outputs",
-            manufacturer=MANUFACTURER,
-            model="Outputs",
-        ),
+        identifiers={outputs_device_identifier(entry)},
+        name="Outputs",
+        manufacturer=MANUFACTURER,
+        model="Outputs",
     )
 
 

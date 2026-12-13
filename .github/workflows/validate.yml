@@ -7,11 +7,19 @@ on:
   pull_request:
     branches:
       - main
+  # Weekly, so a new Home Assistant release is tested even without a push.
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
 
 jobs:
   validate:
     runs-on: ubuntu-latest
-    name: Validate
+    name: Validate (Python ${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -19,7 +27,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
 
       - name: Validate local Compose setup
         run: docker compose config --quiet
@@ -47,11 +55,32 @@ jobs:
 
   home-assistant:
     runs-on: ubuntu-latest
-    name: Home Assistant lifecycle
+    name: Home Assistant ${{ matrix.homeassistant }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The minimum in hacs.json, the newest patch of every later release
+        # line, and whatever PyPI has now.
+        homeassistant: ["2026.10.0", "2026.11.3", "2026.12.2", "latest"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - run: python -m pip install homeassistant==2026.10.3 pytest pytest-asyncio
-      - run: python -m pytest tests_ha -v
+      - name: Install Home Assistant
+        run: |
+          if [ "${{ matrix.homeassistant }}" = "latest" ]; then
+            spec="homeassistant"
+          else
+            spec="homeassistant==${{ matrix.homeassistant }}"
+          fi
+          python -m pip install "$spec" pytest pytest-asyncio
+          python -c "from homeassistant.const import __version__; print('Home Assistant', __version__)"
+      - name: Run tests
+        run: python -m pytest tests_ha -v --log-level=WARNING -rA | tee pytest.log
+      - name: No deprecated Home Assistant API use
+        run: |
+          if grep "will stop working in Home Assistant" pytest.log; then
+            echo "::error::The integration uses a Home Assistant API that is deprecated"
+            exit 1
+          fi

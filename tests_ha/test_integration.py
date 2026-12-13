@@ -39,6 +39,15 @@ from custom_components.honeywell_galaxy.sia_server import (
 )
 
 
+def device_fields(info) -> dict:
+    """A DeviceInfo's set fields as a plain dict.
+
+    DeviceInfo is a TypedDict up to HA 2026.11 and a class from 2026.12, where
+    reading it as a mapping is deprecated.
+    """
+    return dict(info) if isinstance(info, dict) else info.as_dict()
+
+
 def sia4_runtime(**overrides):
     """A stand-in for a connected SIA4 runtime."""
     values = {
@@ -72,6 +81,17 @@ async def load_registries(hass):
     dr.async_setup(hass)
     await dr.async_load(hass, load_empty=True)
     await ir.async_load(hass, load_empty=True)
+
+
+async def load_entity_registry(hass):
+    """The entity registry. From HA 2026.12 it waits for the config entries
+    to be loaded, so a bare test instance gets an empty, loaded set."""
+    from homeassistant.helpers import entity_registry as er
+
+    if hass.config_entries is None:
+        hass.config_entries = ConfigEntries(hass, {})
+        await hass.config_entries.async_initialize()
+    await er.async_load(hass, load_empty=True)
 
 
 def make_entry(data=None, options=None):
@@ -160,7 +180,6 @@ async def test_all_platform_entities_load_with_real_home_assistant(tmp_path):
     import importlib
 
     from homeassistant.helpers import device_registry as dr
-    from homeassistant.helpers import entity_registry as er
 
     hass = HomeAssistant(str(tmp_path))
     entry = make_entry()
@@ -193,7 +212,7 @@ async def test_all_platform_entities_load_with_real_home_assistant(tmp_path):
     entities = []
     dr.async_setup(hass)
     await dr.async_load(hass, load_empty=True)
-    await er.async_load(hass, load_empty=True)
+    await load_entity_registry(hass)
     for platform in [
         "alarm_control_panel",
         "binary_sensor",
@@ -207,17 +226,18 @@ async def test_all_platform_entities_load_with_real_home_assistant(tmp_path):
     for entity in entities:
         entity.hass = hass
         # Static names are translated (by key); dynamic ones come from the panel.
-        assert entity.translation_key or entity.device_info["name"]
+        assert entity.translation_key or device_fields(entity.device_info)["name"]
         assert entity.unique_id
         assert entity.device_info
         entity.extra_state_attributes
         entity.available
     assert any(
-        entity.translation_key == "zone_alarm" and entity.device_info["name"] == "Front door"
+        entity.translation_key == "zone_alarm"
+        and device_fields(entity.device_info)["name"] == "Front door"
         for entity in entities
     )
     # Outputs keep the names the user gave them.
-    named = {e.name: e for e in entities if e.device_info["name"] == "Outputs"}
+    named = {e.name: e for e in entities if device_fields(e.device_info)["name"] == "Outputs"}
     from custom_components.honeywell_galaxy.device_tracker import GalaxyPanelTracker
 
     tracker = next(entity for entity in entities if isinstance(entity, GalaxyPanelTracker))
@@ -236,12 +256,14 @@ async def test_all_platform_entities_load_with_real_home_assistant(tmp_path):
     # the base class, which subscribes on add and unsubscribes on removal.
     from custom_components.honeywell_galaxy.entity import GalaxyEntity
 
-    devices = {entity.device_info["name"]: entity.device_info for entity in entities}
+    devices = {device_fields(e.device_info)["name"]: device_fields(e.device_info) for e in entities}
     assert set(devices) == {"Honeywell Galaxy", "Front door", "Outputs"}
     assert devices["Front door"]["via_device_id"] == "hub-device"
     assert devices["Outputs"]["via_device_id"] == "hub-device"
     assert "via_device_id" not in devices["Honeywell Galaxy"]
-    assert {e.translation_key for e in entities if e.device_info["name"] == "Front door"} == {
+    assert {
+        e.translation_key for e in entities if device_fields(e.device_info)["name"] == "Front door"
+    } == {
         None,  # the zone's open/closed state, named after the zone
         "zone_alarm",
         "zone_tamper",
@@ -249,7 +271,9 @@ async def test_all_platform_entities_load_with_real_home_assistant(tmp_path):
         "zone_trouble",
         "zone_omit",
     }
-    assert {e.name for e in entities if e.device_info["name"] == "Outputs"} == {"Strobe"}
+    assert {e.name for e in entities if device_fields(e.device_info)["name"] == "Outputs"} == {
+        "Strobe"
+    }
     assert all(isinstance(entity, GalaxyEntity) for entity in entities)
     listeners = len(state._listeners)
     await strobe.async_added_to_hass()
@@ -642,7 +666,7 @@ async def test_device_configuration_link_and_missing_iphone_guidance(tmp_path):
     dr.async_setup(hass)
     await dr.async_load(hass, load_empty=True)
     device = dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, **entity.device_info
+        config_entry_id=entry.entry_id, **device_fields(entity.device_info)
     )
     assert (
         device.configuration_url
@@ -774,13 +798,15 @@ async def test_zone_devices_follow_labels_and_only_orphans_can_be_deleted(tmp_pa
     dr.async_setup(hass)
     await dr.async_load(hass, load_empty=True)
     registry = dr.async_get(hass)
-    hub = registry.async_get_or_create(config_entry_id=entry.entry_id, **galaxy_device_info(entry))
+    hub = registry.async_get_or_create(
+        config_entry_id=entry.entry_id, **device_fields(galaxy_device_info(entry))
+    )
     state.hub_device_id = hub.id
     zone = registry.async_get_or_create(
-        config_entry_id=entry.entry_id, **zone_device_info(entry, state, 1001)
+        config_entry_id=entry.entry_id, **device_fields(zone_device_info(entry, state, 1001))
     )
     outputs = registry.async_get_or_create(
-        config_entry_id=entry.entry_id, **outputs_device_info(entry, state)
+        config_entry_id=entry.entry_id, **device_fields(outputs_device_info(entry, state))
     )
     assert zone.name == "Front door" and zone.via_device_id == hub.id
     assert outputs.via_device_id == hub.id
@@ -822,7 +848,7 @@ async def test_hub_device_is_registered_before_sub_devices(tmp_path):
     dr.async_setup(hass)
     await dr.async_load(hass, load_empty=True)
     hub_id = _async_register_hub_device(hass, entry)
-    identifier = next(iter(galaxy_device_info(entry)["identifiers"]))
+    identifier = next(iter(device_fields(galaxy_device_info(entry))["identifiers"]))
     hub = dr.async_get(hass).async_get_device_by_identifier(identifier, entry.entry_id)
     assert hub is not None and hub.id == hub_id and hub.name == "Honeywell Galaxy"
     # Registering again on reload finds the same device.
@@ -852,13 +878,15 @@ async def test_device_diagnostics_cover_zone_outputs_and_panel_without_names(tmp
     state.output_config = {"1002": {"address": "1002", "label": "Secret siren", "polarity": "POS"}}
     attach(entry, state)
     registry = dr.async_get(hass)
-    hub = registry.async_get_or_create(config_entry_id=entry.entry_id, **galaxy_device_info(entry))
+    hub = registry.async_get_or_create(
+        config_entry_id=entry.entry_id, **device_fields(galaxy_device_info(entry))
+    )
     state.hub_device_id = hub.id
     zone = registry.async_get_or_create(
-        config_entry_id=entry.entry_id, **zone_device_info(entry, state, 1001)
+        config_entry_id=entry.entry_id, **device_fields(zone_device_info(entry, state, 1001))
     )
     outputs = registry.async_get_or_create(
-        config_entry_id=entry.entry_id, **outputs_device_info(entry, state)
+        config_entry_id=entry.entry_id, **device_fields(outputs_device_info(entry, state))
     )
 
     zone_result = await async_get_device_diagnostics(hass, entry, zone)

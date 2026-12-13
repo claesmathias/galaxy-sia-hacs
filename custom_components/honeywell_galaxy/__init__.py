@@ -199,10 +199,10 @@ def _async_register_hub_device(hass: HomeAssistant, entry: ConfigEntry) -> str:
     """Register the panel device first; sub-devices reference it by id."""
     from homeassistant.helpers import device_registry as dr
 
-    from .entity import galaxy_device_info
+    from .entity import galaxy_device_fields
 
     device = dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, **galaxy_device_info(entry)
+        config_entry_id=entry.entry_id, **galaxy_device_fields(entry)
     )
     return device.id
 

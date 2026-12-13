@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pytest
 from homeassistant.config_entries import ConfigEntries, ConfigEntry
 from homeassistant.core import HomeAssistant
+from test_integration import device_fields
 
 from custom_components.honeywell_galaxy import async_setup_entry, async_unload_entry, sia4
 from custom_components.honeywell_galaxy.config_flow import GalaxySIAOptionsFlow
@@ -489,7 +490,10 @@ def test_default_labels_without_configuration(tmp_path):
     state.zones[1011] = ZoneState(1011)  # reported, not configured
     state.reported_outputs = {1024}
     assert state.zone_addresses() == {1011} and state.output_addresses() == {"1024"}
-    assert GalaxyZoneSensor(entry, state, 1011, "state").device_info["name"] == "Zone 1011"
+    assert (
+        device_fields(GalaxyZoneSensor(entry, state, 1011, "state").device_info)["name"]
+        == "Zone 1011"
+    )
     # Zone entities live on the zone's device: the state sensor takes the
     # device name, the others are named within it.
     assert GalaxyZoneSensor(entry, state, 1011, "state").name is None
@@ -506,7 +510,7 @@ def test_default_labels_without_configuration(tmp_path):
         }
     }
     sensor = GalaxyZoneSensor(entry, state, 1011, "state")
-    assert sensor.device_info["name"] == "INKOM" and sensor.device_class == "door"
+    assert device_fields(sensor.device_info)["name"] == "INKOM" and sensor.device_class == "door"
     assert sensor.extra_state_attributes["function"] == "Entry"
 
 
@@ -578,9 +582,16 @@ def test_model_creates_every_point_with_names(tmp_path):
     state = GalaxyState()
     _load_configuration(state, entry)
     assert len(state.zone_addresses()) == 20 and len(state.output_addresses()) == 15
-    assert GalaxyZoneSensor(entry, state, 1011, "state").device_info["name"] == "INKOM"
-    assert GalaxyZoneSensor(entry, state, 1003, "state").device_info["name"] == "SALON"
-    assert GalaxyZoneSensor(entry, state, 1028, "state").device_info["name"] == "Zone 1028"
+    assert (
+        device_fields(GalaxyZoneSensor(entry, state, 1011, "state").device_info)["name"] == "INKOM"
+    )
+    assert (
+        device_fields(GalaxyZoneSensor(entry, state, 1003, "state").device_info)["name"] == "SALON"
+    )
+    assert (
+        device_fields(GalaxyZoneSensor(entry, state, 1028, "state").device_info)["name"]
+        == "Zone 1028"
+    )
     assert GalaxyOutputBinary(entry, state, "1001", None).name == "Bells"
     assert GalaxyOutputBinary(entry, state, "0008", None).name == "Output 0008"
 
