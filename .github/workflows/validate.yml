@@ -22,10 +22,10 @@ jobs:
         python: ["3.12", "3.14"]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
 
@@ -45,8 +45,8 @@ jobs:
     runs-on: ubuntu-latest
     name: Lint and format
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install ruff==0.7.4
@@ -63,8 +63,8 @@ jobs:
         # line, and whatever PyPI has now.
         homeassistant: ["2026.10.0", "2026.11.3", "2026.12.2", "latest"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       - name: Install Home Assistant
