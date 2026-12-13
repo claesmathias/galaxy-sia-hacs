@@ -7,8 +7,10 @@ Per output, on the Outputs device: on/off where the SIA4 output poll covers
 its address.
 Panel-level, on the panel device: AC power, battery, connectivity (online),
 and with SIA4 a "Reset required" problem sensor per group (SA91 digit 2).
-With SIA4, zone tamper is polled live (ZS301) where the panel supports it;
-otherwise it follows the SIA3 tamper reports.
+With SIA4, zone tamper (ZS301) and fault (ZS701) are polled live where the
+panel supports it; tamper otherwise follows the SIA3 tamper reports. Trouble is
+on for an SIA3 trouble report (resistance, fault or PSU fault zone) or a live
+SIA4 fault.
 Zones and outputs come from what the panel reports, with default labels, plus
 any the user configures (config subentries), whose label, function, module and
 polarity override the defaults.
@@ -98,7 +100,7 @@ ZONE_DESCRIPTIONS = {
             device_class=BinarySensorDeviceClass.PROBLEM,
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
-            value_fn=lambda zone: zone.trouble,
+            value_fn=lambda zone: zone.trouble or zone.fault,
         ),
     )
 }

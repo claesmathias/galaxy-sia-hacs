@@ -190,6 +190,8 @@ class ZoneState:
     tamper: bool = False
     omitted: bool = False
     trouble: bool = False
+    # Live fault from the SIA4 fault read (ZS701); trouble comes from SIA3.
+    fault: bool = False
     open: bool = False
     last_event: str = ""
     last_event_desc: str = ""

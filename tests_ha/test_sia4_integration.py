@@ -55,6 +55,7 @@ class FakeSIA4Connection:
             b"ZS501": bytes.fromhex("00000000000000000000"),
             b"ZS201": bytes.fromhex("04000000000000000000"),  # zone 1003 open
             b"ZS301": bytes.fromhex("00000000000000000000"),
+            b"ZS701": bytes.fromhex("00000000000000000000"),
             b"SA92": b"133",
             b"SA91": b"000",
             b"OR1000": bytes.fromhex("8c0008"),
@@ -774,6 +775,7 @@ async def test_reset_required_tamper_and_reset_button(tmp_path):
         b"SA91": b"200",  # group A reset required
         b"ZS1": bytes.fromhex("04010000000000000000"),  # 1003 and 1011 flagged
         b"ZS301": bytes.fromhex("00010000000000000000"),  # 1011 tampered
+        b"ZS701": bytes.fromhex("00020000000000000000"),  # 1012 faulty
     }
     AlarmPanelFake.reject = set()
     state = GalaxyState()
@@ -789,6 +791,11 @@ async def test_reset_required_tamper_and_reset_button(tmp_path):
     # ZS201 (true open) wins over ZS1: 1011 is flagged by ZS1 for its tamper only.
     assert state.zones[1003].open and not state.zones[1011].open
     assert state.zones[1011].tamper and not state.zones[1003].tamper
+    assert state.zones[1012].fault and not state.zones[1012].trouble
+    from custom_components.honeywell_galaxy.binary_sensor import ZONE_DESCRIPTIONS
+
+    trouble = ZONE_DESCRIPTIONS["trouble"]
+    assert trouble.value_fn(state.zones[1012]) and not trouble.value_fn(state.zones[1011])
     issue_id = f"reset_required_{entry.entry_id}_A"
     issue = registry.async_get_issue(DOMAIN, issue_id)
     assert issue.translation_key == "reset_required"
@@ -828,5 +835,6 @@ async def test_reset_required_tamper_and_reset_button(tmp_path):
     await _wait(lambda: state.groups["A"].sia4_alarm == 0)
     assert registry.async_get_issue(DOMAIN, issue_id) is None
     assert not button.available and not state.zones[1011].tamper
+    assert not state.zones[1012].fault
     await runtime.stop()
     await hass.async_stop()

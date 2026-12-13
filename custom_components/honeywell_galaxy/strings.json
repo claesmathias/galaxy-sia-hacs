@@ -142,12 +142,14 @@
           "sia4_time_tolerance": "Time sync tolerance (seconds)",
           "sia4_zone_open": "Poll true zone open/closed state",
           "sia4_zone_tamper": "Poll zone tamper status",
+          "sia4_zone_fault": "Poll zone fault status",
           "sia4_extra_commands": "Allow forced set, zone omit and output functions"
         },
         "data_description": {
           "sia4_pin": "Factory default: 543210.",
           "sia4_zone_open": "Without it, a tampered, masked or faulty zone shows as open. Skipped automatically if the panel does not support it.",
           "sia4_zone_tamper": "Live tamper per zone over SIA4. Skipped automatically if the panel does not support it; tamper then follows the SIA reports.",
+          "sia4_zone_fault": "Live fault per zone over SIA4, shown on the zone's Trouble sensor. Skipped automatically if the panel does not support it.",
           "sia4_extra_commands": "Documented SIA4 commands not yet confirmed on every panel: forced set (arm custom bypass), the zone Omit switches and the set output function action. Off by default."
         }
       },

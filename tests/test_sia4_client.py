@@ -36,6 +36,7 @@ class FakeConnection:
             b"ZS501": bytes.fromhex("00000000000000000000"),
             b"ZS201": bytes.fromhex("04000000000000000000"),  # zone 1003 open
             b"ZS301": bytes.fromhex("00000000000000000000"),
+            b"ZS701": bytes.fromhex("00000000000000000000"),
             b"SA92": b"133",  # A1 set, A2/A3 ready
             b"SA91": b"000",
             b"OR1000": bytes.fromhex("8c0008"),  # outputs 1003/1004/1008/1024
@@ -152,10 +153,18 @@ async def test_alternate_acknowledge_and_reject_blocks():
 
 @pytest.mark.asyncio
 async def test_poll_reads_true_open_and_tamper():
-    client = await _client({b"ZS301": (sia4.FN_EXTENDED, b"ZS301*" + bytes.fromhex("0001"))})
-    snap = await client.poll(zone_alarm=True, zone_omit=True, zone_true_open=True, zone_tamper=True)
+    client = await _client(
+        {
+            b"ZS301": (sia4.FN_EXTENDED, b"ZS301*" + bytes.fromhex("0001")),
+            b"ZS701": (sia4.FN_EXTENDED, b"ZS701*" + bytes.fromhex("0002")),
+        }
+    )
+    snap = await client.poll(
+        zone_alarm=True, zone_omit=True, zone_true_open=True, zone_tamper=True, zone_fault=True
+    )
     assert snap.zones_true_open == {1003}
     assert snap.zone_tamper == {1011}
+    assert snap.zone_fault == {1012}
 
 
 @pytest.mark.asyncio

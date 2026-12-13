@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 — 2026-12-13
+
+- **Fault zones report trouble.** A zone programmed as *Fault* (function 44,
+  SIA `IA`) or *PSU Fault* (function 43, SIA `YP`) now turns on the zone's
+  *Trouble* sensor, and its restore (`IR`, `YQ`) turns it off again.
+- **Live zone fault over SIA4.** A new option, on by default, polls each zone's
+  fault state (`ZS701`) and shows it on the zone's *Trouble* sensor. Like the
+  tamper read, it is skipped from then on if the panel does not support it.
+
 ## 1.1.0 — 2026-12-13
 
 - **Live tamper and true open/closed per zone.** SIA4 now also polls each

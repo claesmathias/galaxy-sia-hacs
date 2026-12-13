@@ -79,6 +79,8 @@ Optional, under the integration's **Configure** menu:
   - **true zone open/closed** (on by default). Without it, a tampered, masked or
     faulty zone shows as open;
   - **zone tamper** (on by default), for a live tamper state per zone;
+  - **zone fault** (on by default), for a live fault state per zone, shown on
+    the zone's *Trouble* sensor;
   - **Allow forced set, zone omit and output functions** (off by default).
 
   A poll the panel does not support is skipped from then on and listed in the
@@ -109,7 +111,9 @@ connected to it:
   from the zone label and follows it when the label changes, unless you renamed
   the device in Home Assistant.
 - **Defaults.** Tamper, trouble and omitted are diagnostics. *Trouble* starts
-  disabled; enable it on the zone's device page if you need it.
+  disabled; enable it on the zone's device page if you need it. It turns on
+  for a high or low resistance, a *Fault* or *PSU Fault* zone (SIA3 `IA`/`YP`),
+  or a live SIA4 zone fault.
 - **Online.** The panel counts as online, and its tracker as *home*, while
   either SIA4 or SIA3 heartbeats reach it.
 - **Removed zones.** A zone that disappears while Home Assistant runs takes its
@@ -217,7 +221,7 @@ These are documented elsewhere but still not tested on a Flex by this project:
 |---|---|
 | Does the remote code's **level 8** pass a reset level (51.06, 51.07, 51.22) set to 7, or does 48.2 alone decide a SIA4 reset? | Sends the reset only while the panel reports *reset required*; if the panel refuses, it says to check 48.2 and restore any tamper. Otherwise reset at the keypad. |
 | What is the factory default of **Engineer Access 48.2**? | Not stated in any manual found; check it on the panel. |
-| Does a Flex answer the **true open** (`ZS201`) and **tamper** (`ZS301`) reads? | Polled by default; skipped from then on if the panel refuses them, with open/closed falling back to the combined read. |
+| Does a Flex answer the **true open** (`ZS201`), **tamper** (`ZS301`) and **fault** (`ZS701`) reads? | Polled by default; skipped from then on if the panel refuses them, with open/closed falling back to the combined read. |
 | Do **output functions** (`OR<function>`) work on a Flex? | Off until you turn on the extra commands option, like forced set and zone omit. |
 | What is the byte layout for **switching a single output** on a Flex? | Not implemented; outputs are switched by function number only. |
 | **Abort set** (`SA<g>*4`) | Never sent. |

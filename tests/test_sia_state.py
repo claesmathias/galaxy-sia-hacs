@@ -53,6 +53,15 @@ class TestPowerAndTrouble:
         s.update_from_event(self._event("YR"))
         assert s.panel.battery_ok is True
 
+    def test_fault_and_psu_fault_zones_report_trouble(self):
+        """A Fault zone (function 44) reports IA, a PSU Fault zone YP."""
+        s = GalaxyState()
+        for fault, restore in (("IA", "IR"), ("YP", "YQ")):
+            s.update_from_event(self._event(fault, zone=1021))
+            assert s.zones[1021].trouble is True
+            s.update_from_event(self._event(restore, zone=1021))
+            assert s.zones[1021].trouble is False
+
     def test_part_set_flag(self):
         s = GalaxyState()
         s.update_from_event(self._event("CG", group="A"))

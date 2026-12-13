@@ -39,6 +39,7 @@ _SAFE_SETTINGS = {
     "sia4_zone_omit",
     "sia4_zone_open",
     "sia4_zone_tamper",
+    "sia4_zone_fault",
     "sia4_extra_commands",
     "sia4_time_sync",
     "sia4_time_sync_interval",
@@ -79,6 +80,7 @@ def _sia4_diagnostics(sia4) -> dict:
         "zone_omit_polled": sia4.zone_omit,
         "zone_open_polled": getattr(sia4, "zone_true_open", None),
         "zone_tamper_polled": getattr(sia4, "zone_tamper", None),
+        "zone_fault_polled": getattr(sia4, "zone_fault", None),
         "extra_commands": getattr(sia4, "extra_commands", None),
         # Optional reads the panel refused, so no longer sent (e.g. ZS201).
         "unsupported_reads": sorted(
@@ -135,6 +137,7 @@ def _zone_diagnostics(state, number: int) -> dict:
             tamper=zone.tamper,
             omitted=zone.omitted,
             trouble=zone.trouble,
+            fault=zone.fault,
             last_event_code=zone.last_event or None,
             last_seen=zone.last_seen or None,
         )
@@ -192,6 +195,7 @@ async def async_get_config_entry_diagnostics(hass, entry):
             "tamper": sum(zone.tamper for zone in state.zones.values()),
             "omitted": sum(zone.omitted for zone in state.zones.values()),
             "trouble": sum(zone.trouble for zone in state.zones.values()),
+            "fault": sum(zone.fault for zone in state.zones.values()),
         }
         result["outputs"] = {
             "addresses": len(state.output_addresses()),

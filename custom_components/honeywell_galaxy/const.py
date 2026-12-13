@@ -38,8 +38,9 @@ ARM_CODES = {"CL", "CP", "CS", "CG"}
 DISARM_CODES = {"OP", "OA", "OQ", "OS", "OG", "OR"}
 ALARM_CODES = {"BA", "BV", "FA", "PA", "HA", "ZA", "TA", "WA", "GA", "BF", "BL"}
 RESTORE_CODES = {"BR", "FR", "PR", "HR", "ZR", "TR", "WR", "GR", "BH"}
-TROUBLE_CODES = {"BT", "FT", "ET", "AT", "YT", "ZT", "CI", "XT"}
-TROUBLE_RESTORE_CODES = {"BJ", "ER", "AR", "YR", "XR"}
+# IA: a Fault zone (function 44); YP: a PSU Fault zone (function 43).
+TROUBLE_CODES = {"BT", "FT", "ET", "AT", "YT", "ZT", "CI", "XT", "IA", "YP"}
+TROUBLE_RESTORE_CODES = {"BJ", "ER", "AR", "YR", "XR", "IR", "YQ"}
 
 # IBM CP437 overrides used by Galaxy panels (Nordic variants)
 CP437_OVERRIDES: dict[int, str] = {
@@ -65,6 +66,7 @@ CONF_SIA4_ZONE_ALARM = "sia4_zone_alarm"
 CONF_SIA4_ZONE_OMIT = "sia4_zone_omit"
 CONF_SIA4_ZONE_OPEN = "sia4_zone_open"
 CONF_SIA4_ZONE_TAMPER = "sia4_zone_tamper"
+CONF_SIA4_ZONE_FAULT = "sia4_zone_fault"
 CONF_SIA4_EXTRA_COMMANDS = "sia4_extra_commands"
 CONF_SIA4_TIME_SYNC = "sia4_time_sync"
 CONF_SIA4_TIME_SYNC_INTERVAL = "sia4_time_sync_interval"

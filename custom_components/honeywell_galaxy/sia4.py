@@ -37,6 +37,7 @@ zones      X     ``ZS1``               10-byte bitmap, 1 = open/tamper/mask/faul
 zone attr  X     ``ZS101``/``ZS501``   10-byte bitmaps: zone alarm / zone omit
 zone open  X     ``ZS201``             bitmap, 1 = open (true open/closed) *
 zone tamp  X     ``ZS301``             bitmap, 1 = tamper *
+zone flt   X     ``ZS701``             bitmap, 1 = fault *
 groups     C     ``SA92``              one ASCII digit per group, see below
 alarms     C     ``SA91``              per group: 0 normal, 1 alarm, 2 reset required
 outputs    C     ``OR1000``            3-byte bitmap, 1 = on
@@ -327,6 +328,7 @@ class SIA4Poll:
     # None when not polled, or when the panel does not support the read.
     zones_true_open: Optional[set[int]] = None
     zone_tamper: Optional[set[int]] = None
+    zone_fault: Optional[set[int]] = None
     outputs_on: set[int] = field(default_factory=set)
     group_state: list[int] = field(default_factory=list)
     group_alarm: list[int] = field(default_factory=list)
@@ -349,6 +351,7 @@ POLL_ZONE_ALARM = b"ZS101"
 POLL_ZONE_OMIT = b"ZS501"
 POLL_ZONE_TRUE_OPEN = b"ZS201"
 POLL_ZONE_TAMPER = b"ZS301"
+POLL_ZONE_FAULT = b"ZS701"
 POLL_GROUP_STATE = b"SA92"
 POLL_GROUP_ALARM = b"SA91"
 POLL_OUTPUTS = b"OR1000"
@@ -578,6 +581,7 @@ class SIA4Client:
         zone_omit: bool,
         zone_true_open: bool = False,
         zone_tamper: bool = False,
+        zone_fault: bool = False,
     ) -> SIA4Poll:
         """Run one poll cycle and return the decoded snapshot."""
         snapshot = SIA4Poll()
@@ -586,6 +590,8 @@ class SIA4Client:
             snapshot.zones_true_open = await self._optional_read(POLL_ZONE_TRUE_OPEN)
         if zone_tamper:
             snapshot.zone_tamper = await self._optional_read(POLL_ZONE_TAMPER)
+        if zone_fault:
+            snapshot.zone_fault = await self._optional_read(POLL_ZONE_FAULT)
         if zone_alarm:
             snapshot.zone_alarm = decode_bitmap(await self._read(POLL_ZONE_ALARM, extended=True))
         if zone_omit:
@@ -599,7 +605,7 @@ class SIA4Client:
         snapshot.outputs_on = decode_bitmap(await self._read(POLL_OUTPUTS, extended=False))
         snapshot.version = self.version
         _LOGGER.debug(
-            "SIA4 poll: groups=%s alarms=%s open=%s tamper=%s alarm=%s omit=%s outputs_on=%s",
+            "SIA4 poll: groups=%s alarms=%s open=%s tamper=%s fault=%s alarm=%s omit=%s outputs_on=%s",
             snapshot.group_state,
             snapshot.group_alarm,
             sorted(
@@ -608,6 +614,7 @@ class SIA4Client:
                 else snapshot.zones_true_open
             ),
             None if snapshot.zone_tamper is None else sorted(snapshot.zone_tamper),
+            None if snapshot.zone_fault is None else sorted(snapshot.zone_fault),
             sorted(snapshot.zone_alarm),
             sorted(snapshot.zone_omit),
             sorted(snapshot.outputs_on),

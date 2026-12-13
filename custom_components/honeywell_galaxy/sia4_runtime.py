@@ -128,6 +128,7 @@ class SIA4Runtime:
         self.zone_omit = bool(opts.get("sia4_zone_omit", True))
         self.zone_true_open = bool(opts.get("sia4_zone_open", True))
         self.zone_tamper = bool(opts.get("sia4_zone_tamper", True))
+        self.zone_fault = bool(opts.get("sia4_zone_fault", True))
         self.extra_commands = bool(opts.get("sia4_extra_commands", False))
         self.time_sync = bool(opts.get("sia4_time_sync", False))
         self.time_sync_interval = max(60, int(opts.get("sia4_time_sync_interval", 3600)))
@@ -231,6 +232,7 @@ class SIA4Runtime:
                     zone_omit=self.zone_omit,
                     zone_true_open=self.zone_true_open,
                     zone_tamper=self.zone_tamper,
+                    zone_fault=self.zone_fault,
                 )
             self._apply(snapshot)
             if self.time_sync:
@@ -326,7 +328,11 @@ class SIA4Runtime:
         # The model's and configured zones plus any zone the panel reports. A zone
         # gets a default label ("Zone 1011") until the user names it.
         reported = (
-            open_zones | snapshot.zone_alarm | snapshot.zone_omit | (snapshot.zone_tamper or set())
+            open_zones
+            | snapshot.zone_alarm
+            | snapshot.zone_omit
+            | (snapshot.zone_tamper or set())
+            | (snapshot.zone_fault or set())
         )
         for zone_number in self.state.zone_addresses() | reported:
             zone = self.state.zones.get(zone_number)
@@ -349,6 +355,11 @@ class SIA4Runtime:
                 if zone.tamper != tampered:
                     _LOGGER.debug("SIA4 zone %s tamper %s", zone_number, tampered)
                 zone.tamper = tampered
+            if snapshot.zone_fault is not None:
+                faulty = zone_number in snapshot.zone_fault
+                if zone.fault != faulty:
+                    _LOGGER.debug("SIA4 zone %s fault %s", zone_number, faulty)
+                zone.fault = faulty
             if self.zone_alarm:
                 zone.alarm = zone_number in snapshot.zone_alarm
             if self.zone_omit:
