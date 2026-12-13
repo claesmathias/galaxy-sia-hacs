@@ -40,6 +40,7 @@ STABLE_UNIQUE_IDS = {
     "E_panel_time",
     "E_panel_tracker",
     "E_panel_version",
+    "E_reset_required_A",
     "E_time_drift",
     "E_zone_1001_alarm",
     "E_zone_1001_omit",

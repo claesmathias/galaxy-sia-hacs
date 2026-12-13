@@ -63,6 +63,9 @@ CONF_SIA4_PORT = "sia4_port"
 CONF_SIA4_INTERVAL = "sia4_interval"
 CONF_SIA4_ZONE_ALARM = "sia4_zone_alarm"
 CONF_SIA4_ZONE_OMIT = "sia4_zone_omit"
+CONF_SIA4_ZONE_OPEN = "sia4_zone_open"
+CONF_SIA4_ZONE_TAMPER = "sia4_zone_tamper"
+CONF_SIA4_EXTRA_COMMANDS = "sia4_extra_commands"
 CONF_SIA4_TIME_SYNC = "sia4_time_sync"
 CONF_SIA4_TIME_SYNC_INTERVAL = "sia4_time_sync_interval"
 CONF_SIA4_TIME_TOLERANCE = "sia4_time_tolerance"
@@ -315,14 +318,40 @@ EXCEPTION_MESSAGES = {
     "setup_failed": "Could not initialize the Galaxy SIA connections; check the settings",
     "unknown_entry": "Select a configured Galaxy SIA entry_id",
     "entry_not_loaded": "The Galaxy panel entry is not loaded; check it on the integration page",
-    "night_set_sia4": "Night setting has no confirmed SIA4 command; use the panel keypad",
-    "sia4_mode_unsupported": (
-        "Night and forced setting have no confirmed SIA4 command; use the panel keypad"
-    ),
+    "night_set_sia4": "Night setting has no SIA4 command; use the panel keypad",
+    "sia4_mode_unsupported": "Night setting has no SIA4 command; use the panel keypad",
     "sia4_command_unconfirmed": (
         "Panel did not confirm the SIA4 command; check the panel and connection"
     ),
-    "sia4_command_failed": "Galaxy SIA4 command failed; check the panel and SIA4 connection",
     "control_needs_sia4": "Enable SIA Level 4 control in the integration options to arm or unset",
-    "omit_use_keypad": "Omitting zones has no confirmed SIA command; use the panel keypad",
+    "omit_use_keypad": (
+        "Omitting zones over SIA4 is off; turn on the extra SIA4 commands in the "
+        "integration options, or use the panel keypad"
+    ),
+    "sia4_command_refused": "The panel refused the command; check the keypad display",
+    "reset_refused": (
+        "The panel refused the reset. Restore any tamper first, and check that Engineer "
+        "Access 48.2 is set to Full SIA access"
+    ),
+    "omit_refused": "The panel refused to omit or restore the zone; check the zone's Omit setting",
+    "extra_commands_off": (
+        "Forced set, zone omit and output functions are off; turn on the extra SIA4 "
+        "commands in the integration options"
+    ),
+    "no_reset_required": "The group does not need a reset",
+    "group_already_unset": "The group is already unset",
+    "unset_alarm_use_keypad": (
+        "The group is already unset; silence the alarm with a user code at the panel keypad"
+    ),
+    "group_already_set": "The group is already set",
+    "group_not_ready": (
+        "The group is not ready to set: close or omit the open zones, or use forced set"
+    ),
+    "group_ready_use_set": "The group is ready; use full or part set instead of forced set",
+    "group_time_locked": "The group is time locked; the panel accepts no command now",
+    "invalid_group": "Group must be a letter A–Z, or G27–G32",
 }
+
+SERVICE_RESET = "reset"
+SERVICE_FORCE_ARM = "force_arm"
+SERVICE_SET_OUTPUT_FUNCTION = "set_output_function"

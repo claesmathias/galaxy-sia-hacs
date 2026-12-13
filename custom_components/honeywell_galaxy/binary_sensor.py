@@ -5,7 +5,10 @@ the zone), alarm, tamper, omitted, trouble. Tamper, omitted and trouble are
 diagnostics; trouble starts disabled.
 Per output, on the Outputs device: on/off where the SIA4 output poll covers
 its address.
-Panel-level, on the panel device: AC power, battery, connectivity (online).
+Panel-level, on the panel device: AC power, battery, connectivity (online),
+and with SIA4 a "Reset required" problem sensor per group (SA91 digit 2).
+With SIA4, zone tamper is polled live (ZS301) where the panel supports it;
+otherwise it follows the SIA3 tamper reports.
 Zones and outputs come from what the panel reports, with default labels, plus
 any the user configures (config subentries), whose label, function, module and
 polarity override the defaults.
@@ -45,6 +48,7 @@ from .entity import (
     outputs_device_info,
     zone_device_info,
 )
+from .sia4 import GROUP_ALARM_RESET_REQUIRED
 from .sia_server import PanelInfo, ZoneState
 
 _LOGGER = logging.getLogger(__name__)
@@ -80,8 +84,8 @@ ZONE_DESCRIPTIONS = {
             entity_category=EntityCategory.DIAGNOSTIC,
             value_fn=lambda zone: zone.tamper,
         ),
-        # Enabled by default: the Omit switch cannot omit (no confirmed
-        # command), so this is the clearest place to see a zone's omitted state.
+        # Enabled by default: omitting over SIA4 is optional (extra commands),
+        # so this is the clearest place to see a zone's omitted state.
         GalaxyZoneDescription(
             key="omit",
             translation_key="zone_omitted",
@@ -212,8 +216,26 @@ async def async_setup_entry(
     if sia4:
         panel_keys.append("sia4_online")
     async_add_entities([GalaxyPanelBinary(entry, state, key) for key in panel_keys])
+    reset_sensors: dict[str, GalaxyGroupResetRequired] = {}
+
+    @callback
+    def _sync_groups() -> None:
+        if not sia4:
+            return
+        new = [
+            GalaxyGroupResetRequired(entry, state, gid, sia4)
+            for gid in state.groups
+            if gid not in reset_sensors
+        ]
+        for sensor in new:
+            reset_sensors[sensor.group] = sensor
+        if new:
+            async_add_entities(new)
+
     entry.async_on_unload(state.register_listener(_sync_entities))
+    entry.async_on_unload(state.register_listener(_sync_groups))
     _sync_entities()
+    _sync_groups()
 
 
 class GalaxyZoneSensor(GalaxyEntity, BinarySensorEntity):
@@ -336,3 +358,26 @@ class GalaxyPanelBinary(GalaxyEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool | None:
         return self.entity_description.value_fn(self._state.panel)
+
+
+class GalaxyGroupResetRequired(GalaxyEntity, BinarySensorEntity):
+    """On while the panel reports the group as reset required (SA91 = 2)."""
+
+    _attr_translation_key = "group_reset_required"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, entry, state, group: str, sia4) -> None:
+        super().__init__(entry, state)
+        self.group = group
+        self._sia4 = sia4
+        self._attr_unique_id = f"{entry.entry_id}_reset_required_{group}"
+        self._attr_translation_placeholders = {"group": group}
+
+    @property
+    def available(self) -> bool:
+        return bool(self._sia4.available and self.group in self._state.groups)
+
+    @property
+    def is_on(self) -> bool:
+        gs = self._state.groups.get(self.group)
+        return bool(gs and gs.sia4_alarm == GROUP_ALARM_RESET_REQUIRED)

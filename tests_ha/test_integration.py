@@ -59,6 +59,9 @@ def sia4_runtime(**overrides):
         "time_sync": False,
         "stop": AsyncMock(),
         "set_alarm": AsyncMock(),
+        "set_zone_omit": AsyncMock(),
+        "set_output_function": AsyncMock(),
+        "extra_commands": False,
     }
     return SimpleNamespace(**{**values, **overrides})
 
@@ -910,9 +913,9 @@ async def test_actions_are_registered_once_and_check_the_target_entry(tmp_path):
     hass = HomeAssistant(str(tmp_path))
     hass.config_entries = ConfigEntries(hass, {})
     assert await async_setup(hass, {})
-    for service in ("arm_away", "arm_home", "disarm"):
+    for service in ("arm_away", "arm_home", "disarm", "reset", "force_arm", "set_output_function"):
         assert hass.services.has_service(DOMAIN, service)
-    for retired in ("arm_night", "force_arm", "omit_zone", "keypad_key", "fetch_logs"):
+    for retired in ("arm_night", "omit_zone", "keypad_key", "fetch_logs"):
         assert not hass.services.has_service(DOMAIN, retired)
     entry = make_entry()
     hass.config_entries._entries[entry.entry_id] = entry
@@ -934,6 +937,14 @@ async def test_actions_are_registered_once_and_check_the_target_entry(tmp_path):
     data.sia4 = sia4_runtime()
     await hass.services.async_call(DOMAIN, SERVICE_ARM_AWAY, group, blocking=True)
     data.sia4.set_alarm.assert_awaited_once_with("B", "away")
+    await hass.services.async_call(DOMAIN, "reset", {"group": "b"}, blocking=True)
+    data.sia4.set_alarm.assert_awaited_with("B", "reset")
+    with pytest.raises(ServiceValidationError, match="Group must be"):
+        await hass.services.async_call(DOMAIN, "reset", {"group": "A1"}, blocking=True)
+    await hass.services.async_call(
+        DOMAIN, "set_output_function", {"function": 7, "on": True}, blocking=True
+    )
+    data.sia4.set_output_function.assert_awaited_once_with(7, True, "all")
     await hass.async_stop()
 
 

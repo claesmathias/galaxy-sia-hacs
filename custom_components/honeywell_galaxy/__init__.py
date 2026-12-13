@@ -29,7 +29,6 @@ or included in diagnostics.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 import homeassistant.helpers.config_validation as cv
@@ -60,6 +59,9 @@ from .const import (
     SERVICE_ARM_AWAY,
     SERVICE_ARM_HOME,
     SERVICE_DISARM,
+    SERVICE_FORCE_ARM,
+    SERVICE_RESET,
+    SERVICE_SET_OUTPUT_FUNCTION,
     effective_account_filter,
     model_output_addresses,
     model_zone_addresses,
@@ -69,7 +71,7 @@ from .const import (
     zone_config,
 )
 from .data import GalaxyConfigEntry, GalaxyData, galaxy_data
-from .errors import galaxy_error
+from .errors import galaxy_error, sia4_command
 from .issues import connection_issue, no_connection_issue, receiver_issue
 from .notifications import GalaxyNotifications
 from .sia_server import (
@@ -84,6 +86,7 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [
     "alarm_control_panel",
     "binary_sensor",
+    "button",
     "sensor",
     "device_tracker",
     "switch",
@@ -92,6 +95,16 @@ PLATFORMS = [
 _GROUP_SCHEMA = vol.Schema(
     {
         vol.Optional("group", default="A"): cv.string,
+        vol.Optional("entry_id"): cv.string,
+    }
+)
+
+_OUTPUT_FUNCTION_SCHEMA = vol.Schema(
+    {
+        vol.Required("function"): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
+        vol.Required("on"): vol.Boolean(),
+        # A group, or "all" for the outputs of this function in every group.
+        vol.Optional("group", default="all"): cv.string,
         vol.Optional("entry_id"): cv.string,
     }
 )
@@ -275,14 +288,15 @@ async def _async_update_listener(hass, entry):
     await hass.config_entries.async_reload(entry.entry_id)
 
 
-ALL_SERVICES = (SERVICE_ARM_AWAY, SERVICE_ARM_HOME, SERVICE_DISARM)
-
-
-_ARM_MODES = {
+# Group actions and the SIA4 group command each sends.
+_GROUP_MODES = {
     SERVICE_ARM_AWAY: "away",
     SERVICE_ARM_HOME: "home",
     SERVICE_DISARM: "disarm",
+    SERVICE_RESET: "reset",
+    SERVICE_FORCE_ARM: "force",
 }
+ALL_SERVICES = (*_GROUP_MODES, SERVICE_SET_OUTPUT_FUNCTION)
 
 
 def _resolve(hass, call) -> GalaxyData:
@@ -300,26 +314,40 @@ def _resolve(hass, call) -> GalaxyData:
     return entry.runtime_data
 
 
-async def _sia4_arm(sia4, call) -> None:
-    """Set or unset a group over SIA4."""
-    from .sia4 import SIA4Error
-    from .sia4_runtime import SIA4UnsupportedMode
+def _sia4_of(hass, call):
+    data = _resolve(hass, call)
+    if data.sia4 is None:
+        raise galaxy_error("control_needs_sia4", ServiceValidationError)
+    return data.sia4
+
+
+def _valid_group(group) -> str:
+    from .const import group_index
 
     try:
-        await sia4.set_alarm(call.data.get("group", "A"), _ARM_MODES[call.service])
-    except SIA4UnsupportedMode as exc:
-        raise galaxy_error("sia4_mode_unsupported") from exc
-    except (SIA4Error, OSError, ValueError, asyncio.TimeoutError) as exc:
-        _LOGGER.warning("SIA4 %s failed (%s)", call.service, type(exc).__name__)
-        raise galaxy_error("sia4_command_failed") from exc
+        group_index(group)
+    except ValueError as exc:
+        raise galaxy_error("invalid_group", ServiceValidationError) from exc
+    return str(group).upper()
 
 
 def _register_services(hass) -> None:
-    async def command(call):
-        data = _resolve(hass, call)
-        if data.sia4 is None:
-            raise galaxy_error("control_needs_sia4")
-        await _sia4_arm(data.sia4, call)
+    async def group_command(call):
+        sia4 = _sia4_of(hass, call)
+        group = _valid_group(call.data.get("group", "A"))
+        await sia4_command(sia4.set_alarm(group, _GROUP_MODES[call.service]), call.service)
 
-    for service in ALL_SERVICES:
-        hass.services.async_register(DOMAIN, service, command, schema=_GROUP_SCHEMA)
+    async def output_function(call):
+        sia4 = _sia4_of(hass, call)
+        if call.data["group"].lower() != "all":
+            _valid_group(call.data["group"])
+        await sia4_command(
+            sia4.set_output_function(call.data["function"], call.data["on"], call.data["group"]),
+            call.service,
+        )
+
+    for service in _GROUP_MODES:
+        hass.services.async_register(DOMAIN, service, group_command, schema=_GROUP_SCHEMA)
+    hass.services.async_register(
+        DOMAIN, SERVICE_SET_OUTPUT_FUNCTION, output_function, schema=_OUTPUT_FUNCTION_SCHEMA
+    )

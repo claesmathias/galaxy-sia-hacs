@@ -23,6 +23,7 @@ from .const import (
 )
 
 TROUBLESHOOTING_URL = "https://github.com/claesmathias/galaxy-sia-hacs#troubleshooting"
+RESET_URL = "https://github.com/claesmathias/galaxy-sia-hacs#alarms-tamper-and-reset"
 
 # How long each connection must be down before Repairs shows it.
 SIA4_SECONDS_BEFORE_ISSUE = 120
@@ -109,4 +110,24 @@ def no_connection_issue(hass, entry, raised: bool) -> None:
         translation_key="no_connection",
         translation_placeholders={"name": entry.title},
         learn_more_url=TROUBLESHOOTING_URL,
+    )
+
+
+def reset_required_issue(hass, entry, group: str, raised: bool) -> None:
+    """Raise (or clear) the issue for a group the panel says needs a reset."""
+    from homeassistant.helpers import issue_registry as ir
+
+    issue_id = f"reset_required_{entry.entry_id}_{group}"
+    if not raised:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="reset_required",
+        translation_placeholders={"name": entry.title, "group": group},
+        learn_more_url=RESET_URL,
     )

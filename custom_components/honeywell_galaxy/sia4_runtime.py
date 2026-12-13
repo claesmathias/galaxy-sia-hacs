@@ -3,8 +3,13 @@
 Maintains a persistent, authenticated polling connection to the panel's SIA4
 port (TCP 10005) and mirrors group, zone and output state into GalaxyState.
 Runs independently of, and in parallel with, the SIA3 receiver. It is the
-control path for full set, part set and unset; night and forced setting stay
-unavailable (use the keypad).
+control path for full set, part set, unset and reset, and, when the extra
+commands option is on, forced set, zone omit and output functions. Night
+setting stays unavailable (use the keypad).
+
+Before a group command is sent it is checked against the panel's group
+command table (:data:`.sia4.VALID_GROUP_COMMANDS`), so a command the panel
+would refuse gets a clear message instead.
 
 SIA4 connects automatically and reconnects with backoff, because its PIN is
 stored in the config entry. When no poll has
@@ -20,31 +25,80 @@ import logging
 from datetime import datetime
 
 from .const import group_id, group_index
-from .issues import SIA4_SECONDS_BEFORE_ISSUE, ConnectionIssue
+from .issues import SIA4_SECONDS_BEFORE_ISSUE, ConnectionIssue, reset_required_issue
 from .sia4 import (
+    GROUP_ALARM_ACTIVE,
+    GROUP_ALARM_RESET_REQUIRED,
+    GROUP_FORCE_SET,
     GROUP_FULL_SET,
     GROUP_PART_SET,
+    GROUP_RESET,
+    GROUP_STATE_NOT_READY,
+    GROUP_STATE_READY,
+    GROUP_STATE_TIME_LOCKED,
     GROUP_UNSET,
     SIA4Client,
     SIA4Error,
+    SIA4RejectError,
     bitmap_addresses,
+    group_command_allowed,
     interpret_group_state,
 )
 from .sia_server import GalaxyState, GroupState, ZoneState
 
 _LOGGER = logging.getLogger(__name__)
 
-# Only commands confirmed on the wire and in the panel event log. Night and
-# forced setting have no observed SIA4 encoding, so they are not sent.
+# Group commands by mode. Unset, full and part set are confirmed on a Flex;
+# reset and forced set come from openGalaxy and are not yet confirmed on a Flex.
+# Night setting has no SIA4 command.
 SUPPORTED_MODES = {
     "away": GROUP_FULL_SET,
     "home": GROUP_PART_SET,
     "disarm": GROUP_UNSET,
+    "reset": GROUP_RESET,
+    "force": GROUP_FORCE_SET,
 }
+# Commands sent only with the "extra commands" option on.
+EXTRA_MODES = frozenset({"force"})
 
 
 class SIA4UnsupportedMode(SIA4Error):
-    """The requested arming mode has no confirmed SIA4 encoding."""
+    """The requested arming mode has no SIA4 command."""
+
+
+class SIA4CommandNotAllowed(SIA4Error):
+    """Not sent: the panel would refuse it now, or the option is off.
+
+    ``key`` is the translation key of the message for the user.
+    """
+
+    def __init__(self, key: str):
+        super().__init__(key)
+        self.key = key
+
+
+class SIA4CommandRefused(SIA4RejectError):
+    """Sent, and the panel refused it; ``key`` says what to check."""
+
+    def __init__(self, key: str):
+        super().__init__(key)
+        self.key = key
+
+
+def refusal_key(mode: str, alarm: int | None, state: int | None) -> str:
+    """Why the group command table refuses ``mode`` in this state."""
+    if state == GROUP_STATE_TIME_LOCKED and not (mode == "disarm" and alarm == GROUP_ALARM_ACTIVE):
+        return "group_time_locked" if mode != "reset" else "no_reset_required"
+    if mode == "reset":
+        return "no_reset_required"
+    armed = state not in (GROUP_STATE_NOT_READY, GROUP_STATE_READY)
+    if mode == "disarm":
+        return "unset_alarm_use_keypad" if alarm == GROUP_ALARM_ACTIVE else "group_already_unset"
+    if armed:
+        return "group_already_set"
+    if mode == "force":
+        return "group_ready_use_set"
+    return "group_not_ready"
 
 
 # Reconnect backoff in seconds, doubled after each failed session.
@@ -72,6 +126,9 @@ class SIA4Runtime:
         self.interval = max(1, int(opts.get("sia4_interval", 2)))
         self.zone_alarm = bool(opts.get("sia4_zone_alarm", True))
         self.zone_omit = bool(opts.get("sia4_zone_omit", True))
+        self.zone_true_open = bool(opts.get("sia4_zone_open", True))
+        self.zone_tamper = bool(opts.get("sia4_zone_tamper", True))
+        self.extra_commands = bool(opts.get("sia4_extra_commands", False))
         self.time_sync = bool(opts.get("sia4_time_sync", False))
         self.time_sync_interval = max(60, int(opts.get("sia4_time_sync_interval", 3600)))
         self.time_tolerance = max(1, int(opts.get("sia4_time_tolerance", 30)))
@@ -82,6 +139,8 @@ class SIA4Runtime:
         self._lock = asyncio.Lock()
         self._stopping = False
         self._last_time_sync: float | None = None
+        # Groups with a "reset required" Repairs issue raised.
+        self._reset_issues: set[str] = set()
 
     # ── lifecycle ──────────────────────────────────────────────────────────
     def start(self) -> None:
@@ -102,6 +161,8 @@ class SIA4Runtime:
         self._set_offline()
         self._down_since = None
         self.connection_issue.set(False)
+        for gid in list(self._reset_issues):
+            self._set_reset_issue(gid, False)
 
     def _set_offline(self) -> None:
         if self.available:
@@ -166,7 +227,10 @@ class SIA4Runtime:
         while not self._stopping and self.client.connected:
             async with self._lock:
                 snapshot = await self.client.poll(
-                    zone_alarm=self.zone_alarm, zone_omit=self.zone_omit
+                    zone_alarm=self.zone_alarm,
+                    zone_omit=self.zone_omit,
+                    zone_true_open=self.zone_true_open,
+                    zone_tamper=self.zone_tamper,
                 )
             self._apply(snapshot)
             if self.time_sync:
@@ -252,10 +316,18 @@ class SIA4Runtime:
                         snapshot.group_alarm[index],
                     )
                 group.sia4_alarm = snapshot.group_alarm[index]
+            self._set_reset_issue(gid, group.sia4_alarm == GROUP_ALARM_RESET_REQUIRED)
 
+        # ZS1 flags a zone that is open, tampered, masked or faulty; ZS201, where
+        # the panel supports it, is the true open/closed state.
+        open_zones = (
+            snapshot.zones_open if snapshot.zones_true_open is None else snapshot.zones_true_open
+        )
         # The model's and configured zones plus any zone the panel reports. A zone
         # gets a default label ("Zone 1011") until the user names it.
-        reported = snapshot.zones_open | snapshot.zone_alarm | snapshot.zone_omit
+        reported = (
+            open_zones | snapshot.zone_alarm | snapshot.zone_omit | (snapshot.zone_tamper or set())
+        )
         for zone_number in self.state.zone_addresses() | reported:
             zone = self.state.zones.get(zone_number)
             if zone is None:
@@ -268,10 +340,15 @@ class SIA4Runtime:
                 )
                 zone = ZoneState(number=zone_number)
                 self.state.zones[zone_number] = zone
-            now_open = zone_number in snapshot.zones_open
+            now_open = zone_number in open_zones
             if zone.open != now_open:
                 _LOGGER.debug("SIA4 zone %s %s", zone_number, "open" if now_open else "closed")
             zone.open = now_open
+            if snapshot.zone_tamper is not None:
+                tampered = zone_number in snapshot.zone_tamper
+                if zone.tamper != tampered:
+                    _LOGGER.debug("SIA4 zone %s tamper %s", zone_number, tampered)
+                zone.tamper = tampered
             if self.zone_alarm:
                 zone.alarm = zone_number in snapshot.zone_alarm
             if self.zone_omit:
@@ -288,13 +365,63 @@ class SIA4Runtime:
         }
         self.state.notify()
 
+    def _set_reset_issue(self, gid: str, raised: bool) -> None:
+        if raised == (gid in self._reset_issues):
+            return
+        if raised:
+            _LOGGER.info("Group %s: panel reports reset required", gid)
+            self._reset_issues.add(gid)
+        else:
+            self._reset_issues.discard(gid)
+        if self.hass is not None and self.entry is not None:
+            reset_required_issue(self.hass, self.entry, gid, raised)
+
     # ── control ────────────────────────────────────────────────────────────
+    def _require_extra_commands(self) -> None:
+        if not self.extra_commands:
+            raise SIA4CommandNotAllowed("extra_commands_off")
+
     async def set_alarm(self, group, mode: str) -> None:
         value = SUPPORTED_MODES.get(mode)
         if value is None:
-            raise SIA4UnsupportedMode(f"SIA4 has no confirmed command for {mode}")
-        async with self._lock:
-            await self.client.group_command(group_index(group) + 1, value)
+            raise SIA4UnsupportedMode(f"SIA4 has no command for {mode}")
+        if mode in EXTRA_MODES:
+            self._require_extra_commands()
+        index = group_index(group)
+        gs = self.state.groups.get(group_id(index))
+        if gs is not None and not group_command_allowed(gs.sia4_alarm, gs.sia4_state, value):
+            _LOGGER.debug(
+                "Group %s: %s not sent (alarm=%s state=%s)",
+                group_id(index),
+                mode,
+                gs.sia4_alarm,
+                gs.sia4_state,
+            )
+            raise SIA4CommandNotAllowed(refusal_key(mode, gs.sia4_alarm, gs.sia4_state))
+        try:
+            async with self._lock:
+                await self.client.group_command(index + 1, value)
+        except SIA4RejectError as exc:
+            raise SIA4CommandRefused(
+                "reset_refused" if mode == "reset" else "sia4_command_refused"
+            ) from exc
+
+    async def set_zone_omit(self, zone: int, omit: bool) -> None:
+        self._require_extra_commands()
+        try:
+            async with self._lock:
+                await self.client.zone_omit(int(zone), omit)
+        except SIA4RejectError as exc:
+            raise SIA4CommandRefused("omit_refused") from exc
+
+    async def set_output_function(self, function: int, on: bool, group=None) -> None:
+        self._require_extra_commands()
+        wire_group = 0 if group in (None, "", 0, "0", "all") else group_index(group) + 1
+        try:
+            async with self._lock:
+                await self.client.output_function(int(function), on, wire_group)
+        except SIA4RejectError as exc:
+            raise SIA4CommandRefused("sia4_command_refused") from exc
 
 
 def _zoneinfo(hass):

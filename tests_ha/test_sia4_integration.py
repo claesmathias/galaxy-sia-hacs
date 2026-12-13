@@ -34,6 +34,7 @@ class FakeSIA4Connection:
 
     def __init__(self, host, port, *, timeout=8.0):
         self.connected = False
+        self.writes = []
         FakeSIA4Connection.instances.append(self)
 
     async def connect(self):
@@ -52,13 +53,16 @@ class FakeSIA4Connection:
             b"ZS1": bytes.fromhex("04000000000000000000"),
             b"ZS101": bytes.fromhex("00000000000000000000"),
             b"ZS501": bytes.fromhex("00000000000000000000"),
+            b"ZS201": bytes.fromhex("04000000000000000000"),  # zone 1003 open
+            b"ZS301": bytes.fromhex("00000000000000000000"),
             b"SA92": b"133",
             b"SA91": b"000",
             b"OR1000": bytes.fromhex("8c0008"),
         }
         if command in replies:
             return function, command + b"*" + replies[command]
-        if command == b"SA1":
+        if command[:2] in (b"SA", b"SB", b"OR") and sia4.STAR in data:
+            self.writes.append(bytes(data))
             return sia4.FN_ACK, b""
         raise AssertionError(f"unexpected {command!r}")
 
@@ -146,8 +150,16 @@ async def test_sia4_setup_polls_and_populates_state(tmp_path):
         assert state.output_addresses() == {"1002", "1003", "1004", "1008", "1024"}
         assert state.sia4_outputs.get(1024) is True
         assert runtime.version == "FLEX-020  V.3.52"
-        # Arming goes over SIA4.
-        await runtime.set_alarm("A", "home")
+        # Arming goes over SIA4, checked against the group command table first:
+        # A is set, so only unset is sent; B is ready to set.
+        from custom_components.honeywell_galaxy.sia4_runtime import SIA4CommandNotAllowed
+
+        with pytest.raises(SIA4CommandNotAllowed) as refused:
+            await runtime.set_alarm("A", "home")
+        assert refused.value.key == "group_already_set"
+        await runtime.set_alarm("B", "home")
+        await runtime.set_alarm("A", "disarm")
+        assert FakeSIA4Connection.instances[-1].writes == [b"SA2*2", b"SA1*0"]
         assert await async_unload_entry(hass, entry)
     await hass.async_stop()
 
@@ -243,6 +255,7 @@ async def test_busy_receiver_port_keeps_integration_running(tmp_path):
 @pytest.mark.asyncio
 async def test_sia4_refuses_unconfirmed_modes(tmp_path):
     from custom_components.honeywell_galaxy.sia4_runtime import (
+        SIA4CommandNotAllowed,
         SIA4Runtime,
         SIA4UnsupportedMode,
     )
@@ -250,9 +263,17 @@ async def test_sia4_refuses_unconfirmed_modes(tmp_path):
 
     client = sia4.SIA4Client("panel.test", 10005, connection_factory=FakeSIA4Connection)
     runtime = SIA4Runtime(None, None, GalaxyState(), client, {})
-    for mode in ("night", "force"):
-        with pytest.raises(SIA4UnsupportedMode):
-            await runtime.set_alarm("A", mode)
+    with pytest.raises(SIA4UnsupportedMode):
+        await runtime.set_alarm("A", "night")
+    # Forced set, zone omit and output functions need the extra commands option.
+    for command in (
+        runtime.set_alarm("A", "force"),
+        runtime.set_zone_omit(1003, True),
+        runtime.set_output_function(1, True),
+    ):
+        with pytest.raises(SIA4CommandNotAllowed) as info:
+            await command
+        assert info.value.key == "extra_commands_off"
 
 
 def test_listen_address_is_not_asked_by_default():
@@ -699,4 +720,113 @@ async def test_priorities_form_uses_readable_code_selectors(tmp_path):
     )
     assert duplicate["type"] == "form"
     assert "duplicate_priority_code" in duplicate["errors"].values()
+    await hass.async_stop()
+
+
+class AlarmPanelFake(FakeSIA4Connection):
+    """FakeSIA4Connection with replies the test can change between polls."""
+
+    overrides: dict = {}
+    reject: set = set()
+
+    async def exchange(self, block):
+        function, data, _ = sia4.parse_block(block)
+        command, _ = sia4._split_result(data)
+        if function != sia4.FN_LOGIN and sia4.STAR in data and command in self.reject:
+            return sia4.FN_REJECT, b""
+        if command in self.overrides:
+            return function, command + b"*" + self.overrides[command]
+        return await super().exchange(block)
+
+
+async def _wait(predicate):
+    for _ in range(100):
+        await asyncio.sleep(0.02)
+        if predicate():
+            return
+    raise AssertionError("condition not reached")
+
+
+@pytest.mark.asyncio
+async def test_reset_required_tamper_and_reset_button(tmp_path):
+    """Alarm 2 means reset required: not Triggered, a Repairs issue, a button."""
+    from types import SimpleNamespace
+
+    from homeassistant.components.alarm_control_panel import (
+        AlarmControlPanelEntityFeature,
+        AlarmControlPanelState,
+    )
+    from homeassistant.exceptions import HomeAssistantError
+    from homeassistant.helpers import issue_registry as ir
+
+    from custom_components.honeywell_galaxy.alarm_control_panel import GalaxyAlarmPanel
+    from custom_components.honeywell_galaxy.binary_sensor import GalaxyGroupResetRequired
+    from custom_components.honeywell_galaxy.button import GalaxyGroupResetButton
+    from custom_components.honeywell_galaxy.sia4_runtime import SIA4Runtime
+    from custom_components.honeywell_galaxy.sia_server import GalaxyState
+    from custom_components.honeywell_galaxy.switch import GalaxyZoneOmitSwitch
+
+    hass = HomeAssistant(str(tmp_path))
+    await ir.async_load(hass)
+    registry = ir.async_get(hass)
+    entry = sia4_entry()
+    AlarmPanelFake.overrides = {
+        b"SA91": b"200",  # group A reset required
+        b"ZS1": bytes.fromhex("04010000000000000000"),  # 1003 and 1011 flagged
+        b"ZS301": bytes.fromhex("00010000000000000000"),  # 1011 tampered
+    }
+    AlarmPanelFake.reject = set()
+    state = GalaxyState()
+    client = sia4.SIA4Client("panel.test", 10005, connection_factory=AlarmPanelFake)
+    client.set_pin(FAKE_PIN)
+    runtime = SIA4Runtime(
+        hass, entry, state, client, {"sia4_interval": 1, "sia4_extra_commands": True}
+    )
+    entry.runtime_data = SimpleNamespace(sia4=runtime, state=state)
+    runtime.start()
+    await _wait(lambda: runtime.available and "A" in state.groups)
+
+    # ZS201 (true open) wins over ZS1: 1011 is flagged by ZS1 for its tamper only.
+    assert state.zones[1003].open and not state.zones[1011].open
+    assert state.zones[1011].tamper and not state.zones[1003].tamper
+    issue_id = f"reset_required_{entry.entry_id}_A"
+    issue = registry.async_get_issue(DOMAIN, issue_id)
+    assert issue.translation_key == "reset_required"
+    assert issue.translation_placeholders == {"name": "Galaxy", "group": "A"}
+    assert registry.async_get_issue(DOMAIN, f"reset_required_{entry.entry_id}_B") is None
+
+    panel = GalaxyAlarmPanel(entry, state, "A", runtime)
+    assert panel.alarm_state == AlarmControlPanelState.ARMED_AWAY  # not Triggered
+    assert panel.extra_state_attributes["reset_required"] is True
+    assert panel.supported_features & AlarmControlPanelEntityFeature.ARM_CUSTOM_BYPASS
+    state.groups["A"].sia4_alarm = 1
+    assert panel.alarm_state == AlarmControlPanelState.TRIGGERED
+    state.groups["A"].sia4_alarm = 2
+
+    assert GalaxyGroupResetRequired(entry, state, "A", runtime).is_on
+    assert not GalaxyGroupResetRequired(entry, state, "B", runtime).is_on
+    button = GalaxyGroupResetButton(entry, state, "A", runtime)
+    assert button.available
+    assert not GalaxyGroupResetButton(entry, state, "B", runtime).available
+
+    # The panel refuses (tamper not restored, or Limited SIA access).
+    AlarmPanelFake.reject = {b"SA1"}
+    with pytest.raises(HomeAssistantError, match="48.2"):
+        await button.async_press()
+    AlarmPanelFake.reject = set()
+    await button.async_press()
+    assert AlarmPanelFake.instances[-1].writes[-1] == b"SA1*3"
+
+    # With the extra commands option the Omit switch sends SB.
+    omit = GalaxyZoneOmitSwitch(entry, state, 1003)
+    await omit.async_turn_on()
+    await omit.async_turn_off()
+    assert AlarmPanelFake.instances[-1].writes[-2:] == [b"SB1003*1", b"SB1003*0"]
+
+    # Once the panel reports normal again the issue and the button go away.
+    AlarmPanelFake.overrides = {}
+    await _wait(lambda: state.groups["A"].sia4_alarm == 0)
+    assert registry.async_get_issue(DOMAIN, issue_id) is None
+    assert not button.available and not state.zones[1011].tamper
+    await runtime.stop()
     await hass.async_stop()

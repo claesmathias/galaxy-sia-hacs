@@ -101,3 +101,73 @@ def test_login_rejects_non_numeric():
         sia4.build_group_command(99, 1)
     with pytest.raises(ValueError):
         sia4.build_group_command(1, 9)
+
+
+def test_new_command_vectors():
+    # Reset and forced set for group A1: same block as unset, other value digit.
+    assert sia4.build_group_command(1, sia4.GROUP_RESET) == bytes.fromhex("45435341312a33c3")
+    assert sia4.build_group_command(1, sia4.GROUP_FORCE_SET)[2:-1] == b"SA1*5"
+    assert sia4.build_group_command(27, sia4.GROUP_UNSET)[2:-1] == b"SA27*0"
+    assert sia4.build_zone_omit(1003, True)[2:-1] == b"SB1003*1"
+    assert sia4.build_zone_omit(1003, False)[2:-1] == b"SB1003*0"
+    assert sia4.build_output_function(7, True)[2:-1] == b"OR7*1"
+    assert sia4.build_output_function(7, False, 2)[2:-1] == b"OR7*0G2"
+    for block in (sia4.build_zone_omit(1003, True), sia4.build_output_function(7, True)):
+        assert block[1] == sia4.FN_CONTROL
+        assert sia4.parse_block(block)[0] == sia4.FN_CONTROL  # checksum is valid
+
+
+@pytest.mark.parametrize(
+    ("builder", "args"),
+    [
+        (sia4.build_zone_omit, (999, True)),
+        (sia4.build_zone_omit, (4159, True)),
+        (sia4.build_output_function, (0, True)),
+        (sia4.build_output_function, (101, True)),
+        (sia4.build_output_function, (1, True, 33)),
+    ],
+)
+def test_new_commands_reject_out_of_range(builder, args):
+    with pytest.raises(ValueError):
+        builder(*args)
+
+
+def test_group_command_table_matches_the_manual():
+    # Rows: alarm 0/1/2; columns: state 0 not ready, 1 set, 2 part, 3 ready, 4 locked.
+    manual = {
+        0: [{5}, {0}, {0}, {1, 2}, set()],
+        1: [{5}, {0}, {0}, {1, 2}, {0}],
+        2: [{3, 5}, {3, 0}, {3, 0}, {3, 1, 2}, {3}],
+    }
+    for alarm, row in manual.items():
+        for state, allowed in enumerate(row):
+            assert sia4.VALID_GROUP_COMMANDS[(alarm, state)] == allowed
+            for value in range(6):
+                assert sia4.group_command_allowed(alarm, state, value) is (value in allowed)
+    # Unknown digits leave the decision to the panel.
+    assert sia4.group_command_allowed(None, None, sia4.GROUP_RESET)
+    assert sia4.group_command_allowed(0, 9, sia4.GROUP_FULL_SET)
+
+
+@pytest.mark.parametrize(
+    ("mode", "alarm", "state", "key"),
+    [
+        ("reset", 0, 3, "no_reset_required"),
+        ("reset", 1, 1, "no_reset_required"),
+        ("disarm", 0, 3, "group_already_unset"),
+        ("disarm", 1, 0, "unset_alarm_use_keypad"),
+        ("away", 0, 1, "group_already_set"),
+        ("home", 0, 0, "group_not_ready"),
+        ("force", 0, 3, "group_ready_use_set"),
+        ("force", 0, 2, "group_already_set"),
+        ("away", 0, 4, "group_time_locked"),
+        ("disarm", 2, 4, "group_time_locked"),
+    ],
+)
+def test_refusal_reasons(mode, alarm, state, key):
+    from custom_components.honeywell_galaxy.const import EXCEPTION_MESSAGES
+    from custom_components.honeywell_galaxy.sia4_runtime import SUPPORTED_MODES, refusal_key
+
+    assert not sia4.group_command_allowed(alarm, state, SUPPORTED_MODES[mode])
+    assert refusal_key(mode, alarm, state) == key
+    assert key in EXCEPTION_MESSAGES

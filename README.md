@@ -19,8 +19,15 @@ newer**.
 - **Alarm panel per group**: full set, part set and unset over SIA4. With only
   SIA3 reports the group shows its state but cannot be controlled. An offline
   panel is never shown as disarmed.
-- **Live status** (SIA4): zone open/closed sensors, group set, part-set, unset
-  and alarm state, output states and connectivity.
+- **Live status** (SIA4): zone open/closed and tamper sensors, group set,
+  part-set, unset and alarm state, output states and connectivity.
+- **Alarms and reset** (SIA4): a group shows *Triggered* only during an active
+  alarm. When the panel then needs a reset, a *reset required* sensor, a Repairs
+  issue and a *Reset* button appear for that group; see
+  [Alarms, tamper and reset](#alarms-tamper-and-reset).
+- **Checked commands**: each set, unset or reset is checked against the panel's
+  group state before it is sent, with a clear message when it cannot work
+  (for example *The group is already set*).
 - **Zones and outputs**: every point your panel model supports, that you add, or
   that the panel reports appears with a default label (*Zone 1011*). Add a
   label, function, module and polarity to any of them.
@@ -31,16 +38,20 @@ newer**.
   count, connection state.
 - **Multiple panels**: one config entry each.
 
-**Not supported:** night setting, forced setting, zone omission and installer
-configuration have no confirmed SIA command; use the panel keypad.
+**Optional extra commands:** forced set, zone omit and output functions are
+documented SIA4 commands that have not yet been confirmed on every panel. They
+are off until you turn on **Allow forced set, zone omit and output functions**
+under **Configure → SIA Level 4 control**.
+
+**Not supported:** night setting and installer configuration have no SIA4
+command; use the panel keypad.
 
 ## Installation
 
 **Manual:** copy `custom_components/honeywell_galaxy` into Home Assistant's
 `config/custom_components/` folder and restart Home Assistant.
 
-**HACS** (only once this repository is public; HACS cannot read private
-repositories): add `https://github.com/claesmathias/galaxy-sia-hacs` under
+**HACS:** add `https://github.com/claesmathias/galaxy-sia-hacs` under
 HACS → Integrations → Custom repositories as an **Integration**, install
 **Galaxy SIA**, then restart Home Assistant.
 
@@ -63,8 +74,15 @@ Optional, under the integration's **Configure** menu:
 
 - **Panel**: panel model and address.
 - **Zone names** and **Output names**: name every zone or output in one form.
-- **SIA Level 4 control**: PIN, port, poll interval, zone alarm/omit polling and
-  clock sync.
+- **SIA Level 4 control**: PIN, port, poll interval, clock sync and what to poll:
+  - zone alarm and omit;
+  - **true zone open/closed** (on by default). Without it, a tampered, masked or
+    faulty zone shows as open;
+  - **zone tamper** (on by default), for a live tamper state per zone;
+  - **Allow forced set, zone omit and output functions** (off by default).
+
+  A poll the panel does not support is skipped from then on and listed in the
+  diagnostics.
 - **SIA notifications**: the receiver, heartbeat monitoring and where
   notifications go.
 - **Event priorities**: set how urgently each event type arrives on a phone.
@@ -79,8 +97,8 @@ connected to it:
 
 | Device | Entities |
 |---|---|
-| **Honeywell Galaxy** (the panel) | An alarm panel per group, AC power, battery, connectivity (overall, SIA and SIA4), last event, panel clock, time drift, panel version, last heartbeat, event count and a *Panel* device tracker |
-| **One device per zone**, named after the zone | Open/closed state (SIA4), alarm, tamper, trouble and omitted. An *Omit* switch shows the omitted state but cannot omit; use the keypad |
+| **Honeywell Galaxy** (the panel) | An alarm panel per group, a *Reset group* button and a *reset required* sensor per group (SIA4), AC power, battery, connectivity (overall, SIA and SIA4), last event, panel clock, time drift, panel version, last heartbeat, event count and a *Panel* device tracker |
+| **One device per zone**, named after the zone | Open/closed state (SIA4), alarm, tamper, trouble and omitted. An *Omit* switch shows the omitted state; it omits and restores the zone only with the extra commands option on |
 | **Outputs** | Each configured output's on/off state, where the SIA4 poll covers its address (1001–1028) |
 
 - **Areas.** Give each zone device the area it covers, on the zone's device page.
@@ -106,9 +124,120 @@ connected to it:
 | `honeywell_galaxy.arm_away` | Full set a group over SIA4 (`group`, default `A`) |
 | `honeywell_galaxy.arm_home` | Part set a group over SIA4 |
 | `honeywell_galaxy.disarm` | Unset a group over SIA4 |
+| `honeywell_galaxy.reset` | Reset a group after an alarm or tamper (see below) |
+| `honeywell_galaxy.force_arm` | Forced set: set the group and omit its open zones. Needs the extra commands option |
+| `honeywell_galaxy.set_output_function` | Switch all outputs with an output function number (`function` 1–100, `on`, `group` or `all`). Needs the extra commands option |
+
+`group` is a letter `A`–`Z` (A is panel group 1, A1) or `G27`–`G32`. The alarm
+panel entity offers forced set as *Arm custom bypass* when the extra commands
+are on. Its attributes `alarm_state`, `ready_state` and `reset_required` show
+what the panel reports.
 
 With more than one panel, pass `entry_id`. Every received SIA3 event is also
 fired on the event bus as `honeywell_galaxy_sia_event`, for your own automations.
+
+## Alarms, tamper and reset
+
+The panel reports each group's alarm state as *normal*, *alarm* or *reset
+required*, and its readiness as *not ready*, *set*, *part set*, *ready* or *time
+locked*.
+
+- **Alarm**: the alarm panel entity shows *Triggered*.
+- **Reset required**: after the alarm is silenced (unset), a group can still need
+  a reset before it can be used normally. The entity then shows its armed state
+  again, its *reset required* sensor turns on, a **Repairs** issue appears, and
+  the **Reset group** button becomes available. All three clear themselves once
+  the panel no longer reports a reset.
+
+**Who may reset.** The SIA4 connection logs in with the **remote code** (user
+100, default `543210`). On a Galaxy Flex that code has **level 8** and access to
+all groups. Whether a remote reset is allowed is set separately:
+
+| Menu | Setting |
+|---|---|
+| `48.2 Engineer Access` | **Full SIA access** lets SIA4 reset the panel after an alarm; **Limited SIA access** allows every other command but not the reset. Pick by the text on the keypad: Flex manual editions disagree on whether Full is `48.2.0` or `48.2.1`. Menu 48 is the manager's menu |
+| `51.06 System Reset`, `51.07 Tamper Reset`, `51.22 PA Reset` | The user level needed to reset each alarm type, per group: 3–5 a user, 6 the manager, 7 the engineer. Default 3 |
+| `51.65 Reset Levels` | Sets the three levels above at once |
+| `51.55.3 Reduced Resets` | Lets a user reset some alarms that would otherwise need the engineer |
+
+For reference, the codes and their levels on a Flex:
+
+| Code | User | Level | Default |
+|---|---|---|---|
+| Manager | 98 | 6 | `1234` |
+| Engineer | 99 | 7 | `112233` |
+| Remote | 100 | 8 | `543210` |
+
+When the level is too low the keypad shows *CALL MANAGER* or *ENGINEER RESET
+REQUIRED*. A **tamper** (on a zone or a module) cannot be reset while it is still
+active: restore it first. Whether the remote code's level 8 counts as an engineer
+reset for a level-7 setting is not documented; if a reset from Home Assistant is
+refused, use the keypad with the required code.
+
+**Which commands the panel accepts.** Before sending, the integration checks the
+group against this table, from the Galaxy SIA4 documentation (0 unset, 1 full
+set, 2 part set, 3 reset, 5 forced set):
+
+| Alarm state | Not ready | Set | Part set | Ready | Time locked |
+|---|---|---|---|---|---|
+| Normal | forced | unset | unset | full, part | — |
+| Alarm | forced | unset | unset | full, part | unset |
+| Reset required | reset, forced | reset, unset | reset, unset | reset, full, part | reset |
+
+## Open questions
+
+Some parts of the SIA4 protocol are documented, mainly by the
+[openGalaxy](https://github.com/mkontsek/openGalaxy) project, but not yet
+confirmed on a Galaxy Flex. openGalaxy was written for the Galaxy Dimension and
+Classic over RS232, with limited Flex support. The integration handles these
+parts carefully. Reports from other panels (with a debug log and the panel model
+and firmware) are welcome on the
+[issue tracker](https://github.com/claesmathias/galaxy-sia-hacs/issues).
+
+Confirmed on a Galaxy Flex 20 (firmware 3.52): full set, part set and unset of
+group A1; the group state and alarm reads; the zone open/alarm/omit reads; the
+output read; zones 1001–1008 and 1011–1018.
+
+### Answered by other documentation
+
+These are documented elsewhere but still not tested on a Flex by this project:
+
+| Question | What the documentation says |
+|---|---|
+| Does a Flex accept a **reset** over SIA4? | Yes, with **Full SIA access**: the Flex installer manual says a SIA level 4 user "can reset the panel after an alarm signal"; *Limited SIA access* excludes exactly that. The Crestron *Honeywell Flex SIA* driver (Flex 3 from V3.01) offers *System Reset* per group. |
+| Do **forced set**, **abort set** and **zone omit** exist on a Flex? | Yes: the Crestron Flex driver offers *Force Set* and *Abort Set* per group and *Omit*/*UnOmit* per zone. Maxxess documents force set and omit/un-omit for the Dimension and lists the Flex 3 as compatible. A zone can only be omitted when its **Omit** option (menu 52, option 04) is on. |
+| Do the **tamper**, fault, mask and resistance reads exist? | Yes on the Dimension: the HSYCO integration reads all of them per zone. |
+| How are **zones 1021 and up** numbered on a Flex? | The Flex installer manual uses one line with RIOs 00–12, where RIOs 100 and 101 are on board; RIO 102 is 1021–1028, and so on. This matches the integration's one byte per RIO, in order. The gap openGalaxy shows is on the multi-line Dimension and Classic. |
+| Can **single outputs** be switched? | Yes on the Dimension: HSYCO (up to 256 outputs) and Axxon switch outputs one by one. The Crestron Flex driver has no output control. |
+| How many **groups**? | Up to 32 (A1–D8), as the integration assumes; HSYCO also uses 1–32. |
+
+### Still open
+
+| Question | What the integration does now |
+|---|---|
+| Does the remote code's **level 8** pass a reset level (51.06, 51.07, 51.22) set to 7, or does 48.2 alone decide a SIA4 reset? | Sends the reset only while the panel reports *reset required*; if the panel refuses, it says to check 48.2 and restore any tamper. Otherwise reset at the keypad. |
+| What is the factory default of **Engineer Access 48.2**? | Not stated in any manual found; check it on the panel. |
+| Does a Flex answer the **true open** (`ZS201`) and **tamper** (`ZS301`) reads? | Polled by default; skipped from then on if the panel refuses them, with open/closed falling back to the combined read. |
+| Do **output functions** (`OR<function>`) work on a Flex? | Off until you turn on the extra commands option, like forced set and zone omit. |
+| What is the byte layout for **switching a single output** on a Flex? | Not implemented; outputs are switched by function number only. |
+| **Abort set** (`SA<g>*4`) | Never sent. |
+
+### Documentation used
+
+- [openGalaxy](https://github.com/mkontsek/openGalaxy): the SIA4 command strings
+  (`0.14/source/src/server/Galaxy.cpp`, `Galaxy.hpp`, `API.TXT`).
+- [Galaxy Flex Installer Manual](https://www.bosse-elektrotechniek.nl/wp-content/uploads/2020/12/Galaxy-Flex-Installation-Manual-EN.pdf)
+  and the [Galaxy Flex V3 Installer Manual](https://modernalarm.hu/dok/galaxy/Flex_install%20manual_en.pdf):
+  user levels, Engineer Access 48.2, reset levels, zone addressing.
+- Crestron *Honeywell Flex SIA* driver:
+  [Controller](https://applicationmarket.crestron.com/content/Help/Honeywell/Honeywell%20Flex%20SIA%20v1.0%20Help%20-%20Controller.pdf),
+  [Group](https://applicationmarket.crestron.com/content/Help/Honeywell/Honeywell%20Flex%20SIA%20v1.0%20Help%20-%20Group.pdf),
+  [Zone](https://applicationmarket.crestron.com/content/Help/Honeywell/Honeywell%20Flex%20SIA%20v1.0%20Help%20-%20Zone.pdf).
+- [Maxxess AN-156, Galaxy Intrusion Integrator](https://maxxess-systems.com/wp-content/portal/application-notes/AN-156-Configuring-the-Galaxy-Intrusion-Integrator.pdf).
+- [HSYCO Galaxy integration](https://wiki.hsyco.com/3.8/index.php/Galaxy).
+- [Axxon Galaxy Dimension settings guide](https://docs.axxonsoft.com/confluence/download/attachments/119832656/GalaxySettingsGuide.pdf?api=v2).
+- [SelfMon virtualisation module manual](https://www.selfmon.uk/manuals/LCE-K3/LCE-K3-MANUAL.pdf):
+  SIA4 zone and group polling on the Flex.
 
 ## Panel setup
 
@@ -175,8 +304,13 @@ downloads the log. The PIN is never logged.
 |---|---|
 | *Retrying setup: Could not initialize the Galaxy SIA connections* | Setup failed in Home Assistant before any panel contact; it retries by itself. If it keeps failing, enable debug logging, reload the integration and report the log. |
 | *Enable SIA Level 4 control in the integration options to arm or unset* | The entry only receives SIA3 reports. Turn on SIA Level 4 control under **Configure**. |
-| *Panel did not confirm the SIA4 command* | The panel refused to set, usually because of an open zone or an active fault. Check the keypad display. |
-| *Night setting has no confirmed SIA4 command* | Night and forced setting need the panel keypad. |
+| *Panel did not confirm the SIA4 command* | The panel did not answer, or its answer was not understood. Check the panel and the network connection. |
+| *The panel refused the command* | The panel would not set, usually because of an open zone or an active fault. Check the keypad display. |
+| *Night setting has no SIA4 command* | Night setting needs the panel keypad. |
+| *The panel refused the reset* | Restore any tamper first, and set **Engineer Access 48.2** to *Full SIA access*. See [Alarms, tamper and reset](#alarms-tamper-and-reset). |
+| *The group is not ready to set* | Close or omit the open zones, or use forced set (needs the extra commands option). |
+| *Forced set, zone omit and output functions are off* | Turn on **Allow forced set, zone omit and output functions** under **Configure → SIA Level 4 control**. |
+| *The group is time locked* | The panel accepts no command for that group until the time lock ends. |
 | Repairs: *no panel connection is switched on* | Neither connection is on, so the entities stay unavailable. Switch on SIA Level 4 control or the SIA receiver under **Configure**. |
 | Repairs: *SIA receiver port … is already in use* | Stop the other program on that port, or choose another port under **Configure → SIA notifications**. |
 | Repairs: *SIA Level 4 connection to the panel lost*, or *SIA heartbeats from the panel stopped* | The panel or its network link is down. Check that the panel and its Ethernet module are on the network and that the IP address is right. The integration keeps retrying and the message clears itself once the panel answers. |

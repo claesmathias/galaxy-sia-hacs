@@ -1,8 +1,9 @@
 """Switch platform for Galaxy SIA.
 
 Per-zone Omit switches, on each zone's device. They show the omitted state
-from SIA reports; omitting itself has no confirmed command and is done on the
-keypad.
+from SIA4 (ZS501) and SIA reports. With the extra SIA4 commands option on,
+switching sends ``SB<zone>*1`` (omit) or ``*0`` (restore); otherwise omitting
+is done on the keypad. The panel only omits zones whose Omit attribute is set.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .data import GalaxyConfigEntry
 from .entity import GalaxyEntity, PointEntities, zone_device_info
-from .errors import galaxy_error
+from .errors import galaxy_error, sia4_command
 from .sia_server import GalaxyState
 
 _LOGGER = logging.getLogger(__name__)
@@ -69,11 +70,13 @@ class GalaxyZoneOmitSwitch(GalaxyEntity, SwitchEntity):
         return bool(zs and zs.omitted)
 
     async def async_turn_on(self, **kwargs) -> None:
-        await self._unsupported()
+        await self._set(True)
 
     async def async_turn_off(self, **kwargs) -> None:
-        await self._unsupported()
+        await self._set(False)
 
-    async def _unsupported(self) -> None:
-        # SIA4 has no confirmed omit command; the keypad does it.
-        raise galaxy_error("omit_use_keypad")
+    async def _set(self, omit: bool) -> None:
+        sia4 = self._entry.runtime_data.sia4
+        if sia4 is None or not getattr(sia4, "extra_commands", False):
+            raise galaxy_error("omit_use_keypad")
+        await sia4_command(sia4.set_zone_omit(self._zone, omit), "zone omit")

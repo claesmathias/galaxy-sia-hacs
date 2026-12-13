@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.1.0 — 2026-12-13
+
+- **Live tamper and true open/closed per zone.** SIA4 now also polls each
+  zone's tamper state and its true open/closed state, so a tampered or faulty
+  zone no longer shows as open. Both are on by default; a poll the panel does
+  not support is skipped from then on and listed in the diagnostics.
+- **Alarm and reset required are separate.** A group shows *Triggered* only
+  during an active alarm. When the panel then needs a reset, a *reset required*
+  sensor, a Repairs issue and a **Reset group** button appear; they clear
+  themselves once the panel reports normal again. New `reset` action.
+- **Commands are checked first.** Set, unset and reset are checked against the
+  panel's group command table before they are sent, with a clear message when
+  they cannot work (already set, not ready, time locked, no reset needed). A
+  refused reset says what to check: an active tamper, or Engineer Access 48.2.
+- **Optional extra commands**, off by default: forced set (also as *Arm custom
+  bypass*, and the `force_arm` action), omitting zones with the *Omit* switch,
+  and the `set_output_function` action.
+- **More robust protocol handling**: the panel's alternative acknowledge and
+  reject replies are accepted, and a timed-out read is told apart from a
+  refused one.
+- **README**: new *Alarms, tamper and reset* section on remote code levels,
+  Engineer Access 48.2, reset levels and the group command table, and an
+  *Open questions* section listing what is confirmed on a Flex, what other
+  documentation answers, what is still open, and links to that documentation.
+
 ## 1.0.1 — 2026-12-13
 
 - **Ready for Home Assistant 2027.12.** Device info is now passed to Home

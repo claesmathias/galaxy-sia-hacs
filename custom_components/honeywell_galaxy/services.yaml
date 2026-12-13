@@ -30,3 +30,48 @@ disarm:
     entry_id:
       selector:
         text:
+
+reset:
+  fields:
+    group:
+      example: "A"
+      default: "A"
+      selector:
+        text:
+    entry_id:
+      selector:
+        text:
+
+force_arm:
+  fields:
+    group:
+      example: "A"
+      default: "A"
+      selector:
+        text:
+    entry_id:
+      selector:
+        text:
+
+set_output_function:
+  fields:
+    function:
+      required: true
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
+    "on":
+      required: true
+      selector:
+        boolean:
+    group:
+      example: "all"
+      default: "all"
+      selector:
+        text:
+    entry_id:
+      selector:
+        text:

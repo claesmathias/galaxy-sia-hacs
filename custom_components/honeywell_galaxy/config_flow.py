@@ -47,6 +47,7 @@ from .const import (
     CONF_PANEL_IP,
     CONF_POLARITY,
     CONF_SIA4_ENABLED,
+    CONF_SIA4_EXTRA_COMMANDS,
     CONF_SIA4_INTERVAL,
     CONF_SIA4_PIN,
     CONF_SIA4_PORT,
@@ -55,6 +56,8 @@ from .const import (
     CONF_SIA4_TIME_TOLERANCE,
     CONF_SIA4_ZONE_ALARM,
     CONF_SIA4_ZONE_OMIT,
+    CONF_SIA4_ZONE_OPEN,
+    CONF_SIA4_ZONE_TAMPER,
     CONF_SIA_ENABLED,
     CONF_SITE_NAME,
     CONF_WATCHDOG_ENABLED,
@@ -280,6 +283,11 @@ def sia4_schema(values):
             ): vol.All(vol.Coerce(int), vol.Range(min=1, max=60)),
             vol.Optional(CONF_SIA4_ZONE_ALARM, default=v.get(CONF_SIA4_ZONE_ALARM, True)): bool,
             vol.Optional(CONF_SIA4_ZONE_OMIT, default=v.get(CONF_SIA4_ZONE_OMIT, True)): bool,
+            vol.Optional(CONF_SIA4_ZONE_OPEN, default=v.get(CONF_SIA4_ZONE_OPEN, True)): bool,
+            vol.Optional(CONF_SIA4_ZONE_TAMPER, default=v.get(CONF_SIA4_ZONE_TAMPER, True)): bool,
+            vol.Optional(
+                CONF_SIA4_EXTRA_COMMANDS, default=v.get(CONF_SIA4_EXTRA_COMMANDS, False)
+            ): bool,
             vol.Optional(CONF_SIA4_TIME_SYNC, default=v.get(CONF_SIA4_TIME_SYNC, False)): bool,
             vol.Optional(
                 CONF_SIA4_TIME_SYNC_INTERVAL,
@@ -671,6 +679,9 @@ class GalaxySIAOptionsFlow(config_entries.OptionsFlow):
                 CONF_SIA4_INTERVAL,
                 CONF_SIA4_ZONE_ALARM,
                 CONF_SIA4_ZONE_OMIT,
+                CONF_SIA4_ZONE_OPEN,
+                CONF_SIA4_ZONE_TAMPER,
+                CONF_SIA4_EXTRA_COMMANDS,
                 CONF_SIA4_TIME_SYNC,
                 CONF_SIA4_TIME_SYNC_INTERVAL,
                 CONF_SIA4_TIME_TOLERANCE,
@@ -681,12 +692,16 @@ class GalaxySIAOptionsFlow(config_entries.OptionsFlow):
             if not errors:
                 _LOGGER.debug(
                     "SIA4 options saved: enabled=%s port=%s interval=%s zone_alarm=%s "
-                    "zone_omit=%s time_sync=%s pin=%s",
+                    "zone_omit=%s zone_open=%s zone_tamper=%s extra_commands=%s "
+                    "time_sync=%s pin=%s",
                     values.get(CONF_SIA4_ENABLED),
                     values.get(CONF_SIA4_PORT),
                     values.get(CONF_SIA4_INTERVAL),
                     values.get(CONF_SIA4_ZONE_ALARM),
                     values.get(CONF_SIA4_ZONE_OMIT),
+                    values.get(CONF_SIA4_ZONE_OPEN),
+                    values.get(CONF_SIA4_ZONE_TAMPER),
+                    values.get(CONF_SIA4_EXTRA_COMMANDS),
                     values.get(CONF_SIA4_TIME_SYNC),
                     "changed" if pin else ("stored" if pin_set else "missing"),
                 )

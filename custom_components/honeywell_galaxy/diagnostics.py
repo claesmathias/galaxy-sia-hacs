@@ -37,6 +37,9 @@ _SAFE_SETTINGS = {
     "sia4_interval",
     "sia4_zone_alarm",
     "sia4_zone_omit",
+    "sia4_zone_open",
+    "sia4_zone_tamper",
+    "sia4_extra_commands",
     "sia4_time_sync",
     "sia4_time_sync_interval",
     "sia4_time_tolerance",
@@ -74,6 +77,15 @@ def _sia4_diagnostics(sia4) -> dict:
         "poll_interval": sia4.interval,
         "zone_alarm_polled": sia4.zone_alarm,
         "zone_omit_polled": sia4.zone_omit,
+        "zone_open_polled": getattr(sia4, "zone_true_open", None),
+        "zone_tamper_polled": getattr(sia4, "zone_tamper", None),
+        "extra_commands": getattr(sia4, "extra_commands", None),
+        # Optional reads the panel refused, so no longer sent (e.g. ZS201).
+        "unsupported_reads": sorted(
+            command.decode() for command in getattr(sia4.client, "unsupported_reads", ())
+        )
+        if getattr(sia4, "client", None) is not None
+        else [],
         "time_sync_enabled": sia4.time_sync,
     }
 

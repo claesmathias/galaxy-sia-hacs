@@ -139,10 +139,16 @@
           "sia4_zone_omit": "Poll zone omit status",
           "sia4_time_sync": "Sync Home Assistant time to the Galaxy panel",
           "sia4_time_sync_interval": "Time sync interval (seconds)",
-          "sia4_time_tolerance": "Time sync tolerance (seconds)"
+          "sia4_time_tolerance": "Time sync tolerance (seconds)",
+          "sia4_zone_open": "Poll true zone open/closed state",
+          "sia4_zone_tamper": "Poll zone tamper status",
+          "sia4_extra_commands": "Allow forced set, zone omit and output functions"
         },
         "data_description": {
-          "sia4_pin": "Factory default: 543210."
+          "sia4_pin": "Factory default: 543210.",
+          "sia4_zone_open": "Without it, a tampered, masked or faulty zone shows as open. Skipped automatically if the panel does not support it.",
+          "sia4_zone_tamper": "Live tamper per zone over SIA4. Skipped automatically if the panel does not support it; tamper then follows the SIA reports.",
+          "sia4_extra_commands": "Documented SIA4 commands not yet confirmed on every panel: forced set (arm custom bypass), the zone Omit switches and the set output function action. Off by default."
         }
       },
       "zone_names": {
@@ -187,7 +193,7 @@
         },
         "group": {
           "name": "Group",
-          "description": "A–Z or G27–G32. Defaults to A (wire group zero)."
+          "description": "A–Z (A is panel group 1, A1) or G27–G32. Defaults to A."
         }
       }
     },
@@ -201,7 +207,7 @@
         },
         "group": {
           "name": "Group",
-          "description": "A–Z or G27–G32. Defaults to A (wire group zero)."
+          "description": "A–Z (A is panel group 1, A1) or G27–G32. Defaults to A."
         }
       }
     },
@@ -215,7 +221,57 @@
         },
         "group": {
           "name": "Group",
-          "description": "A–Z or G27–G32. Defaults to A (wire group zero)."
+          "description": "A–Z (A is panel group 1, A1) or G27–G32. Defaults to A."
+        }
+      }
+    },
+    "reset": {
+      "name": "Reset",
+      "description": "Reset a group over SIA Level 4 after an alarm or tamper. Only accepted while the panel reports the group as reset required, and only with Engineer Access 48.2 set to Full SIA access.",
+      "fields": {
+        "group": {
+          "name": "Group",
+          "description": "A–Z (A is panel group 1, A1) or G27–G32. Defaults to A."
+        },
+        "entry_id": {
+          "name": "Panel entry ID",
+          "description": "Required when more than one Galaxy panel is configured."
+        }
+      }
+    },
+    "force_arm": {
+      "name": "Forced set",
+      "description": "Fully set a group that is not ready, omitting its open zones. Needs the extra SIA4 commands option.",
+      "fields": {
+        "group": {
+          "name": "Group",
+          "description": "A–Z (A is panel group 1, A1) or G27–G32. Defaults to A."
+        },
+        "entry_id": {
+          "name": "Panel entry ID",
+          "description": "Required when more than one Galaxy panel is configured."
+        }
+      }
+    },
+    "set_output_function": {
+      "name": "Set output function",
+      "description": "Switch every output with one output function on or off, in one group or in all groups. The outputs follow their programming. Needs the extra SIA4 commands option.",
+      "fields": {
+        "function": {
+          "name": "Output function",
+          "description": "The panel's output function number (1–100)."
+        },
+        "on": {
+          "name": "On",
+          "description": "On or off."
+        },
+        "group": {
+          "name": "Group",
+          "description": "A group (A–Z or G27–G32), or all. Defaults to all."
+        },
+        "entry_id": {
+          "name": "Panel entry ID",
+          "description": "Required when more than one Galaxy panel is configured."
         }
       }
     }
@@ -240,6 +296,10 @@
     "no_connection": {
       "title": "{name}: no panel connection is switched on",
       "description": "This Galaxy entry has neither SIA Level 4 control nor the SIA receiver switched on, so its entities stay unavailable.\n\nOpen the integration options and switch on SIA Level 4 (with its PIN), the SIA receiver, or both. This message clears itself once one of them is on."
+    },
+    "reset_required": {
+      "title": "{name}: group {group} needs a reset",
+      "description": "The Galaxy panel reports that group {group} needs a reset after an alarm or tamper. The group cannot be used normally until it is reset.\n\nRestore the cause first: a tamper cannot be reset while it is still active. Then press **Reset group {group}**, or use the panel keypad with a code of the required level. A reset from Home Assistant needs the panel's Engineer Access option 48.2 set to *Full SIA access*. This message clears itself once the panel no longer reports a reset."
     }
   },
   "config_subentries": {
@@ -373,6 +433,9 @@
       },
       "sia4_connectivity": {
         "name": "SIA4 Connectivity"
+      },
+      "group_reset_required": {
+        "name": "Group {group} reset required"
       }
     },
     "device_tracker": {
@@ -404,6 +467,11 @@
       "zone_omit": {
         "name": "Omit"
       }
+    },
+    "button": {
+      "group_reset": {
+        "name": "Reset group {group}"
+      }
     }
   },
   "selector": {
@@ -427,22 +495,55 @@
       "message": "The Galaxy panel entry is not loaded; check it on the integration page"
     },
     "night_set_sia4": {
-      "message": "Night setting has no confirmed SIA4 command; use the panel keypad"
+      "message": "Night setting has no SIA4 command; use the panel keypad"
     },
     "sia4_mode_unsupported": {
-      "message": "Night and forced setting have no confirmed SIA4 command; use the panel keypad"
+      "message": "Night setting has no SIA4 command; use the panel keypad"
     },
     "sia4_command_unconfirmed": {
       "message": "Panel did not confirm the SIA4 command; check the panel and connection"
-    },
-    "sia4_command_failed": {
-      "message": "Galaxy SIA4 command failed; check the panel and SIA4 connection"
     },
     "control_needs_sia4": {
       "message": "Enable SIA Level 4 control in the integration options to arm or unset"
     },
     "omit_use_keypad": {
-      "message": "Omitting zones has no confirmed SIA command; use the panel keypad"
+      "message": "Omitting zones over SIA4 is off; turn on the extra SIA4 commands in the integration options, or use the panel keypad"
+    },
+    "sia4_command_refused": {
+      "message": "The panel refused the command; check the keypad display"
+    },
+    "reset_refused": {
+      "message": "The panel refused the reset. Restore any tamper first, and check that Engineer Access 48.2 is set to Full SIA access"
+    },
+    "omit_refused": {
+      "message": "The panel refused to omit or restore the zone; check the zone's Omit setting"
+    },
+    "extra_commands_off": {
+      "message": "Forced set, zone omit and output functions are off; turn on the extra SIA4 commands in the integration options"
+    },
+    "no_reset_required": {
+      "message": "The group does not need a reset"
+    },
+    "group_already_unset": {
+      "message": "The group is already unset"
+    },
+    "unset_alarm_use_keypad": {
+      "message": "The group is already unset; silence the alarm with a user code at the panel keypad"
+    },
+    "group_already_set": {
+      "message": "The group is already set"
+    },
+    "group_not_ready": {
+      "message": "The group is not ready to set: close or omit the open zones, or use forced set"
+    },
+    "group_ready_use_set": {
+      "message": "The group is ready; use full or part set instead of forced set"
+    },
+    "group_time_locked": {
+      "message": "The group is time locked; the panel accepts no command now"
+    },
+    "invalid_group": {
+      "message": "Group must be a letter A–Z, or G27–G32"
     }
   }
 }

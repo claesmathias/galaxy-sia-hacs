@@ -1,4 +1,10 @@
-"""Alarm control panel platform for Honeywell Galaxy — one entity per group."""
+"""Alarm control panel platform for Honeywell Galaxy — one entity per group.
+
+With SIA4 the state follows the panel's group state (SA92) and group alarm
+(SA91): *Triggered* only while the group is in alarm. A group whose alarm is
+over but that still needs a reset shows its real armed state, with
+``reset_required`` set; the group's Reset button and Repairs issue go with it.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +20,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .data import GalaxyConfigEntry
 from .entity import GalaxyEntity
-from .errors import galaxy_error
+from .errors import galaxy_error, sia4_command
+from .sia4 import GROUP_ALARM_ACTIVE, GROUP_ALARM_RESET_REQUIRED
 from .sia_server import GalaxyState
 
 _LOGGER = logging.getLogger(__name__)
@@ -24,6 +31,10 @@ _LOGGER = logging.getLogger(__name__)
 PARALLEL_UPDATES = 0
 
 _DEFAULT_GROUP = "A"
+
+# SA91 and SA92 digits, as attribute values.
+_ALARM_NAMES = {0: "normal", 1: "alarm", 2: "reset_required"}
+_READY_NAMES = {0: "not_ready", 1: "set", 2: "part_set", 3: "ready", 4: "time_locked"}
 
 
 async def async_setup_entry(
@@ -66,12 +77,17 @@ class GalaxyAlarmPanel(GalaxyEntity, AlarmControlPanelEntity):
     def __init__(self, entry, state, group_id, sia4=None):
         super().__init__(entry, state)
         self._sia4 = sia4
-        # SIA4 has no confirmed night-set command; without SIA4 nothing can be sent.
-        self._attr_supported_features = (
-            AlarmControlPanelEntityFeature.ARM_AWAY | AlarmControlPanelEntityFeature.ARM_HOME
-            if sia4 is not None
-            else AlarmControlPanelEntityFeature(0)
-        )
+        # SIA4 has no night-set command; without SIA4 nothing can be sent.
+        # Forced set ("arm custom bypass": set and omit the open zones) needs the
+        # extra SIA4 commands option.
+        features = AlarmControlPanelEntityFeature(0)
+        if sia4 is not None:
+            features = (
+                AlarmControlPanelEntityFeature.ARM_AWAY | AlarmControlPanelEntityFeature.ARM_HOME
+            )
+            if getattr(sia4, "extra_commands", False):
+                features |= AlarmControlPanelEntityFeature.ARM_CUSTOM_BYPASS
+        self._attr_supported_features = features
         self._group = group_id
         self._attr_unique_id = f"{entry.entry_id}_alarm_{group_id}"
         self._attr_translation_key = "group"
@@ -89,7 +105,7 @@ class GalaxyAlarmPanel(GalaxyEntity, AlarmControlPanelEntity):
         if self._sia4 is not None:
             if gs is None:
                 return AlarmControlPanelState.DISARMED
-            if getattr(gs, "sia4_alarm", 0):
+            if getattr(gs, "sia4_alarm", 0) == GROUP_ALARM_ACTIVE:
                 return AlarmControlPanelState.TRIGGERED
         elif any(z.alarm for z in self._state.zones.values()):
             return AlarmControlPanelState.TRIGGERED
@@ -108,7 +124,7 @@ class GalaxyAlarmPanel(GalaxyEntity, AlarmControlPanelEntity):
         gs = self._state.groups.get(self._group)
         if not gs:
             return {"group": self._group, "entry_id": self._entry.entry_id}
-        return {
+        attributes = {
             "entry_id": self._entry.entry_id,
             "group": self._group,
             "part_set": gs.part_set,
@@ -117,6 +133,15 @@ class GalaxyAlarmPanel(GalaxyEntity, AlarmControlPanelEntity):
             "last_user": gs.last_user,
             "last_seen": gs.last_seen,
         }
+        if self._sia4 is not None:
+            attributes.update(
+                {
+                    "alarm_state": _ALARM_NAMES.get(gs.sia4_alarm),
+                    "ready_state": _READY_NAMES.get(gs.sia4_state),
+                    "reset_required": gs.sia4_alarm == GROUP_ALARM_RESET_REQUIRED,
+                }
+            )
+        return attributes
 
     async def async_alarm_arm_away(self, code=None):
         await self._send("away")
@@ -124,25 +149,19 @@ class GalaxyAlarmPanel(GalaxyEntity, AlarmControlPanelEntity):
     async def async_alarm_arm_home(self, code=None):
         await self._send("home")
 
+    async def async_alarm_arm_custom_bypass(self, code=None):
+        await self._send("force")
+
     async def async_alarm_arm_night(self, code=None):
-        _LOGGER.debug("Group %s: night set refused; no confirmed SIA4 command", self._group)
+        _LOGGER.debug("Group %s: night set refused; no SIA4 command", self._group)
         raise galaxy_error("night_set_sia4")
 
     async def async_alarm_disarm(self, code=None):
         await self._send("disarm")
 
-    async def _sia4_set(self, mode):
-        from .sia4 import SIA4Error
-
-        _LOGGER.debug("Group %s: %s requested over SIA4", self._group, mode)
-        try:
-            await self._sia4.set_alarm(self._group, mode)
-        except (SIA4Error, OSError, ValueError) as exc:
-            _LOGGER.debug("Group %s: SIA4 %s failed (%s)", self._group, mode, type(exc).__name__)
-            raise galaxy_error("sia4_command_unconfirmed") from exc
-
     async def _send(self, mode):
-        """Arm or unset over SIA4."""
+        """Set, unset or force set over SIA4."""
         if self._sia4 is None:
             raise galaxy_error("control_needs_sia4")
-        await self._sia4_set(mode)
+        _LOGGER.debug("Group %s: %s requested over SIA4", self._group, mode)
+        await sia4_command(self._sia4.set_alarm(self._group, mode), mode)

@@ -34,6 +34,8 @@ class FakeConnection:
             b"ZS1": bytes.fromhex("04000000000000000000"),  # zone 1003 open
             b"ZS101": bytes.fromhex("00000000000000000000"),
             b"ZS501": bytes.fromhex("00000000000000000000"),
+            b"ZS201": bytes.fromhex("04000000000000000000"),  # zone 1003 open
+            b"ZS301": bytes.fromhex("00000000000000000000"),
             b"SA92": b"133",  # A1 set, A2/A3 ready
             b"SA91": b"000",
             b"OR1000": bytes.fromhex("8c0008"),  # outputs 1003/1004/1008/1024
@@ -116,3 +118,87 @@ async def test_client_connect_logging_redacts_pin(caplog):
     await client.group_command(1, sia4.GROUP_FULL_SET)
     assert "PIN redacted" in caplog.text
     assert FAKE_PIN not in caplog.text
+
+
+class ScriptedConnection(FakeConnection):
+    """FakeConnection with per-command overrides: (function, data) replies."""
+
+    overrides: dict = {}
+
+    async def exchange(self, block):
+        function, data, _ = sia4.parse_block(block)
+        command, _ = sia4._split_result(data)
+        if command in self.overrides:
+            self.sent.append((function, bytes(data)))
+            return self.overrides[command]
+        return await super().exchange(block)
+
+
+async def _client(overrides):
+    ScriptedConnection.overrides = overrides
+    client = sia4.SIA4Client("panel.test", 10005, connection_factory=ScriptedConnection)
+    client.set_pin(FAKE_PIN)
+    await client.connect()
+    return client
+
+
+@pytest.mark.asyncio
+async def test_alternate_acknowledge_and_reject_blocks():
+    client = await _client({b"SA1": (sia4.FN_ALT_ACK, b""), b"SA2": (sia4.FN_ALT_REJECT, b"")})
+    await client.group_command(1, sia4.GROUP_RESET)
+    with pytest.raises(sia4.SIA4RejectError):
+        await client.group_command(2, sia4.GROUP_RESET)
+
+
+@pytest.mark.asyncio
+async def test_poll_reads_true_open_and_tamper():
+    client = await _client({b"ZS301": (sia4.FN_EXTENDED, b"ZS301*" + bytes.fromhex("0001"))})
+    snap = await client.poll(zone_alarm=True, zone_omit=True, zone_true_open=True, zone_tamper=True)
+    assert snap.zones_true_open == {1003}
+    assert snap.zone_tamper == {1011}
+
+
+@pytest.mark.asyncio
+async def test_refused_optional_read_is_skipped_from_then_on():
+    client = await _client({b"ZS201": (sia4.FN_REJECT, b"")})
+    snap = await client.poll(zone_alarm=True, zone_omit=True, zone_true_open=True, zone_tamper=True)
+    assert snap.zones_true_open is None  # falls back to ZS1
+    assert snap.zones_open == {1003} and snap.zone_tamper == set()
+    assert client.unsupported_reads == {b"ZS201"}
+    sent = len(client._conn.sent)
+    await client.poll(zone_alarm=True, zone_omit=True, zone_true_open=True, zone_tamper=True)
+    assert all(data != b"ZS201" for _, data in client._conn.sent[sent:])
+
+
+@pytest.mark.asyncio
+async def test_unanswered_optional_read_drops_the_session_once():
+    class Timeout(ScriptedConnection):
+        async def exchange(self, block):
+            if sia4.parse_block(block)[1] == b"ZS301":
+                raise sia4.SIA4TimeoutError("SIA4 read timed out")
+            return await super().exchange(block)
+
+    ScriptedConnection.overrides = {}
+    client = sia4.SIA4Client("panel.test", 10005, connection_factory=Timeout)
+    client.set_pin(FAKE_PIN)
+    await client.connect()
+    with pytest.raises(sia4.SIA4TimeoutError):
+        await client.poll(zone_alarm=False, zone_omit=False, zone_tamper=True)
+    snap = await client.poll(zone_alarm=False, zone_omit=False, zone_tamper=True)
+    assert snap.zone_tamper is None
+
+
+@pytest.mark.asyncio
+async def test_zone_omit_and_output_function_writes():
+    client = await _client(
+        {
+            b"SB1003": (sia4.FN_ACK, b""),
+            b"OR7": (sia4.FN_ACK, b""),
+            b"SB1004": (sia4.FN_REJECT, b""),
+        }
+    )
+    await client.zone_omit(1003, True)
+    await client.output_function(7, True, 2)
+    assert [data for _, data in client._conn.sent[-2:]] == [b"SB1003*1", b"OR7*1G2"]
+    with pytest.raises(sia4.SIA4RejectError):
+        await client.zone_omit(1004, False)

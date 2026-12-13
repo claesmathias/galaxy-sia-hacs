@@ -1,4 +1,4 @@
-"""Galaxy SIA Level 4 control protocol (TCP 10005).
+r"""Galaxy SIA Level 4 control protocol (TCP 10005).
 
 A plaintext SIA DC-03 block protocol. It is unrelated to the SIA DC-09
 ``"SIA-DCS"``/CRC-16 format.
@@ -23,7 +23,9 @@ is ``? <PIN>*1`` and is answered by ``@`` (e.g. ``AL4B15``); the PIN is the
 panel's six-digit remote-access PIN, sent in cleartext.
 
 Reads are answered with the same function code, the echoed request, ``*`` and
-the (possibly binary) result. Writes are answered with an empty ``8`` block.
+the (possibly binary) result. Writes are answered with an empty ``8`` block,
+or ``9`` when the panel refuses; panels set to the alternate control blocks
+answer ``0x08`` / ``0x09`` instead, which are accepted the same way.
 
 =========  ====  ====================  ========================================
 Command    Fn    Request               Result
@@ -33,20 +35,36 @@ clock      X     ``TD``                7 bytes: hh mm DD MM YYYY(u16be) ss
 set clock  X     ``TD*<7 bytes>``      ``8`` or an echoed ``TD*`` (both accepted)
 zones      X     ``ZS1``               10-byte bitmap, 1 = open/tamper/mask/fault
 zone attr  X     ``ZS101``/``ZS501``   10-byte bitmaps: zone alarm / zone omit
+zone open  X     ``ZS201``             bitmap, 1 = open (true open/closed) *
+zone tamp  X     ``ZS301``             bitmap, 1 = tamper *
 groups     C     ``SA92``              one ASCII digit per group, see below
-alarms     C     ``SA91``              per group: 0 normal, 1 alarm, 2 reset
+alarms     C     ``SA91``              per group: 0 normal, 1 alarm, 2 reset required
 outputs    C     ``OR1000``            3-byte bitmap, 1 = on
-set group  C     ``SA<g>*<v>``         ``8``; v = 0 unset, 1 full, 2 part set
+set group  C     ``SA<g>*<v>``         ``8``; v = 0 unset, 1 full, 2 part set,
+                                       3 reset *, 4 abort, 5 forced set *
+omit zone  C     ``SB<zone>*<v>``      ``8``; v = 1 omit, 0 restore *
+outputs    C     ``OR<f>*<v>[G<g>]``   ``8``; all outputs of function f (in
+                                       group g), v = 1 on, 0 off *
 =========  ====  ====================  ========================================
+
+\* Documented by the openGalaxy project (https://github.com/mkontsek/openGalaxy,
+Galaxy.cpp/Galaxy.hpp), but not yet seen on the wire from a Flex. Optional
+reads the panel rejects are skipped for the rest of the session.
 
 Bitmaps: byte *n* is RIO *n* on line 1 and bit *k* (LSB first) is point *k+1*,
 so address ``1RRP`` is byte ``RR``, bit ``P-1`` (see :func:`decode_bitmap`).
 
 ``SA92`` digits: 0 not ready, 1 set, 2 part set, 3 ready, 4 time locked.
 
-Only the commands above are sent. Night, forced set, reset and abort (group
-values 3-5) and output or zone control have no confirmed encoding. Logins and
-reads leave no entry in the panel's event log; a clock write logs R.TIMESET.
+``SA91`` digits: 0 normal, 1 alarm, 2 reset required. Which group commands
+the panel accepts depends on both digits (:data:`VALID_GROUP_COMMANDS`).
+
+Night setting has no SIA4 command. Abort is not sent. Logins and reads leave
+no entry in the panel's event log; a clock write logs R.TIMESET.
+
+Resetting over SIA4 also needs the panel's Engineer Access option 48.2 set to
+*Full SIA access*; with *Limited SIA access* the panel refuses resets after an
+alarm. A tamper alarm cannot be reset until the tamper is restored.
 
 Security: anyone who can reach port 10005 and knows the PIN can unset the
 panel, so restrict SIA4 to Home Assistant's address on the panel. The login
@@ -71,17 +89,61 @@ FN_CONTROL = 0x43  # 'C'  group/output commands
 FN_EXTENDED = 0x58  # 'X'  zone status, version, time/date
 FN_ACK = 0x38  # '8'  empty acknowledge (after a write)
 FN_REJECT = 0x39  # '9'  reject
+FN_ALT_ACK = 0x08  # acknowledge on panels set to the alternate control blocks
+FN_ALT_REJECT = 0x09  # reject, alternate control block
+ACKS = frozenset((FN_ACK, FN_ALT_ACK))
+REJECTS = frozenset((FN_REJECT, FN_ALT_REJECT))
 
 ACK_BIT = 0x40  # acknowledge-request flag, set on every block
 STAR = 0x2A  # '*' separator between command and value/result
 
-# Group command values for SA<g>*<v>. Only 0-2 are sent (see sia4_runtime).
+# Group command values for SA<g>*<v>. Abort (4) is never sent.
 GROUP_UNSET = 0
 GROUP_FULL_SET = 1
 GROUP_PART_SET = 2
 GROUP_RESET = 3
 GROUP_ABORT = 4
 GROUP_FORCE_SET = 5
+
+# SA91 group alarm digits.
+GROUP_ALARM_NORMAL = 0
+GROUP_ALARM_ACTIVE = 1
+GROUP_ALARM_RESET_REQUIRED = 2
+
+# The group commands the panel accepts, by (SA91 alarm digit, SA92 state
+# digit), from the documented SIA4 group command reference:
+#
+#   alarm \ state   0 not ready   1 set   2 part set   3 ready    4 time locked
+#   0 normal        5             0       0            1, 2       none
+#   1 alarm         5             0       0            1, 2       0
+#   2 reset req.    3, 5          3, 0    3, 0         3, 1, 2    3
+VALID_GROUP_COMMANDS: dict[tuple[int, int], frozenset[int]] = {
+    (0, 0): frozenset({5}),
+    (0, 1): frozenset({0}),
+    (0, 2): frozenset({0}),
+    (0, 3): frozenset({1, 2}),
+    (0, 4): frozenset(),
+    (1, 0): frozenset({5}),
+    (1, 1): frozenset({0}),
+    (1, 2): frozenset({0}),
+    (1, 3): frozenset({1, 2}),
+    (1, 4): frozenset({0}),
+    (2, 0): frozenset({3, 5}),
+    (2, 1): frozenset({3, 0}),
+    (2, 2): frozenset({3, 0}),
+    (2, 3): frozenset({3, 1, 2}),
+    (2, 4): frozenset({3}),
+}
+
+
+def group_command_allowed(alarm: int | None, state: int | None, value: int) -> bool:
+    """Whether the panel accepts group command ``value`` in this state.
+
+    An unknown alarm or state digit (not polled yet, or outside the table)
+    allows the command: the panel then decides.
+    """
+    allowed = VALID_GROUP_COMMANDS.get((alarm, state))
+    return allowed is None or value in allowed
 
 
 def _fn(function: int) -> str:
@@ -95,6 +157,10 @@ class SIA4Error(Exception):
 
 class SIA4RejectError(SIA4Error):
     """The panel rejected a command (reject block, or no acknowledge)."""
+
+
+class SIA4TimeoutError(SIA4Error):
+    """The panel did not answer in time."""
 
 
 def build_block(function: int, data: bytes) -> bytes:
@@ -146,12 +212,38 @@ def build_login(pin: str) -> bytes:
 
 
 def build_group_command(group: int, value: int) -> bytes:
-    """Build ``C SA<group>*<value>`` for arm/unset/part set."""
+    """Build ``C SA<group>*<value>``: unset, full/part set, reset or force.
+
+    Groups are numbered 1-32 (A1 = 1 ... D8 = 32), as in openGalaxy.
+    """
     if not 1 <= group <= 32:
         raise ValueError("SIA4 group out of range")
     if value not in range(6):
         raise ValueError("SIA4 group command value out of range")
     data = b"SA%d*%d" % (group, value)
+    return build_block(FN_CONTROL, data)
+
+
+def build_zone_omit(zone: int, omit: bool) -> bytes:
+    """Build ``C SB<zone>*<1|0>`` to omit or restore one zone."""
+    if not 1001 <= int(zone) <= 4158:
+        raise ValueError("SIA4 zone out of range")
+    return build_block(FN_CONTROL, b"SB%d*%d" % (int(zone), 1 if omit else 0))
+
+
+def build_output_function(function: int, on: bool, group: int = 0) -> bytes:
+    """Build ``C OR<function>*<1|0>[G<group>]``: every output of one function.
+
+    Group 0 (or none) means the outputs of that function in all groups. The
+    outputs follow their normal programming, as when the panel drives them.
+    """
+    if not 1 <= int(function) <= 100:
+        raise ValueError("SIA4 output function out of range")
+    if not 0 <= int(group) <= 32:
+        raise ValueError("SIA4 group out of range")
+    data = b"OR%d*%d" % (int(function), 1 if on else 0)
+    if group:
+        data += b"G%d" % int(group)
     return build_block(FN_CONTROL, data)
 
 
@@ -232,6 +324,9 @@ class SIA4Poll:
     zones_open: set[int] = field(default_factory=set)
     zone_alarm: set[int] = field(default_factory=set)
     zone_omit: set[int] = field(default_factory=set)
+    # None when not polled, or when the panel does not support the read.
+    zones_true_open: Optional[set[int]] = None
+    zone_tamper: Optional[set[int]] = None
     outputs_on: set[int] = field(default_factory=set)
     group_state: list[int] = field(default_factory=list)
     group_alarm: list[int] = field(default_factory=list)
@@ -252,6 +347,8 @@ def interpret_group_state(value: int) -> tuple[bool, bool]:
 POLL_ZONE_STATE = b"ZS1"
 POLL_ZONE_ALARM = b"ZS101"
 POLL_ZONE_OMIT = b"ZS501"
+POLL_ZONE_TRUE_OPEN = b"ZS201"
+POLL_ZONE_TAMPER = b"ZS301"
 POLL_GROUP_STATE = b"SA92"
 POLL_GROUP_ALARM = b"SA91"
 POLL_OUTPUTS = b"OR1000"
@@ -311,7 +408,7 @@ class SIA4Connection:
             try:
                 chunk = await asyncio.wait_for(self._reader.read(256), timeout=self._timeout)
             except asyncio.TimeoutError:
-                raise SIA4Error("SIA4 read timed out") from None
+                raise SIA4TimeoutError("SIA4 read timed out") from None
             except OSError as exc:
                 raise SIA4Error(f"SIA4 read failed ({type(exc).__name__})") from None
             if not chunk:
@@ -357,6 +454,8 @@ class SIA4Client:
         self._pin: Optional[str] = None
         self._conn: Optional[SIA4Connection] = None
         self.version = ""
+        # Optional reads the panel refused; skipped from then on.
+        self.unsupported_reads: set[bytes] = set()
 
     def set_pin(self, pin: str) -> None:
         if not pin or not str(pin).isascii() or not str(pin).isdigit():
@@ -400,6 +499,8 @@ class SIA4Client:
         if self._conn is None:
             raise SIA4Error("SIA4 connection is closed")
         function, data = await self._conn.exchange(build_read(command, extended=extended))
+        if function in REJECTS:
+            raise SIA4RejectError("SIA4 read was rejected")
         echoed, result = _split_result(data)
         if echoed != command:
             raise SIA4Error("SIA4 reply did not echo the request")
@@ -409,9 +510,9 @@ class SIA4Client:
         if self._conn is None:
             raise SIA4Error("SIA4 connection is closed")
         function, data = await self._conn.exchange(block)
-        if function == FN_ACK:
+        if function in ACKS:
             return
-        if function == FN_REJECT:
+        if function in REJECTS:
             raise SIA4RejectError("SIA4 command was rejected")
         # Some writes (e.g. TD) are echoed rather than bare-acknowledged.
         raise SIA4Error("SIA4 write was not acknowledged")
@@ -431,17 +532,60 @@ class SIA4Client:
             raise SIA4Error("SIA4 connection is closed")
         _LOGGER.debug("SIA4 writing panel clock %s", when.isoformat())
         function, data = await self._conn.exchange(build_time_write(when))
-        if function not in (FN_ACK, FN_EXTENDED):
+        if function not in (*ACKS, FN_EXTENDED):
             raise SIA4Error("SIA4 time write was not acknowledged")
 
     async def group_command(self, group: int, value: int) -> None:
         _LOGGER.debug("SIA4 group command: group=%d value=%d", group, value)
         await self._write(build_group_command(group, value))
 
-    async def poll(self, *, zone_alarm: bool, zone_omit: bool) -> SIA4Poll:
+    async def zone_omit(self, zone: int, omit: bool) -> None:
+        _LOGGER.debug("SIA4 zone omit: zone=%d omit=%s", zone, omit)
+        await self._write(build_zone_omit(zone, omit))
+
+    async def output_function(self, function: int, on: bool, group: int = 0) -> None:
+        _LOGGER.debug("SIA4 output function: function=%d on=%s group=%d", function, on, group)
+        await self._write(build_output_function(function, on, group))
+
+    async def _optional_read(self, command: bytes) -> Optional[set[int]]:
+        """A bitmap read some panels may not support: None when refused.
+
+        A refused read is remembered and not sent again; a timeout also drops
+        the session (the reply may still arrive late), and the read is skipped
+        after reconnecting.
+        """
+        if command in self.unsupported_reads:
+            return None
+        try:
+            return decode_bitmap(await self._read(command, extended=True))
+        except SIA4TimeoutError:
+            self.unsupported_reads.add(command)
+            _LOGGER.info("SIA4 %s not answered; no longer polled", command.decode())
+            raise
+        except SIA4Error as exc:
+            self.unsupported_reads.add(command)
+            _LOGGER.info(
+                "SIA4 %s not supported by the panel (%s); no longer polled",
+                command.decode(),
+                type(exc).__name__,
+            )
+            return None
+
+    async def poll(
+        self,
+        *,
+        zone_alarm: bool,
+        zone_omit: bool,
+        zone_true_open: bool = False,
+        zone_tamper: bool = False,
+    ) -> SIA4Poll:
         """Run one poll cycle and return the decoded snapshot."""
         snapshot = SIA4Poll()
         snapshot.zones_open = decode_bitmap(await self._read(POLL_ZONE_STATE, extended=True))
+        if zone_true_open:
+            snapshot.zones_true_open = await self._optional_read(POLL_ZONE_TRUE_OPEN)
+        if zone_tamper:
+            snapshot.zone_tamper = await self._optional_read(POLL_ZONE_TAMPER)
         if zone_alarm:
             snapshot.zone_alarm = decode_bitmap(await self._read(POLL_ZONE_ALARM, extended=True))
         if zone_omit:
@@ -455,9 +599,15 @@ class SIA4Client:
         snapshot.outputs_on = decode_bitmap(await self._read(POLL_OUTPUTS, extended=False))
         snapshot.version = self.version
         _LOGGER.debug(
-            "SIA4 poll: groups=%s open=%s alarm=%s omit=%s outputs_on=%s",
+            "SIA4 poll: groups=%s alarms=%s open=%s tamper=%s alarm=%s omit=%s outputs_on=%s",
             snapshot.group_state,
-            sorted(snapshot.zones_open),
+            snapshot.group_alarm,
+            sorted(
+                snapshot.zones_open
+                if snapshot.zones_true_open is None
+                else snapshot.zones_true_open
+            ),
+            None if snapshot.zone_tamper is None else sorted(snapshot.zone_tamper),
             sorted(snapshot.zone_alarm),
             sorted(snapshot.zone_omit),
             sorted(snapshot.outputs_on),
