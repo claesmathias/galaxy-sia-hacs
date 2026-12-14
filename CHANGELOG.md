@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.2 — 2026-12-14
+
+- **Ready for Home Assistant 2027.2.** The *reset required* sensor and the
+  *Reset group* button no longer overwrite the `group` attribute that Home
+  Assistant 2026.12 gave every entity. Home Assistant warned about this at
+  startup, and it stops working in 2027.2. Entity IDs and behaviour are
+  unchanged. A test now fails if an entity overwrites a Home Assistant entity
+  attribute.
+
 ## 1.2.1 — 2026-12-13
 
 Fixes to the SIA3 receiver, checked against the Galaxy Flex installer manual's

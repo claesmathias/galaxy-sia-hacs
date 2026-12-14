@@ -816,6 +816,14 @@ async def test_reset_required_tamper_and_reset_button(tmp_path):
     assert button.available
     assert not GalaxyGroupResetButton(entry, state, "B", runtime).available
 
+    # Home Assistant 2026.12 gave entities a `group` attribute of its own: the
+    # entities must not overwrite that or any other Entity attribute.
+    from homeassistant.helpers.entity import Entity
+
+    for entity in (GalaxyGroupResetRequired(entry, state, "A", runtime), button):
+        clashes = {name for name in vars(entity) if not name.startswith("_")}
+        assert not {name for name in clashes if hasattr(Entity, name)}
+
     # The panel refuses (tamper not restored, or Limited SIA access).
     AlarmPanelFake.reject = {b"SA1"}
     with pytest.raises(HomeAssistantError, match="48.2"):

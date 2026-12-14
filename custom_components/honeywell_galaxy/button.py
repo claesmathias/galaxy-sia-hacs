@@ -43,7 +43,7 @@ async def async_setup_entry(
             if gid not in buttons
         ]
         for button in new:
-            buttons[button.group] = button
+            buttons[button.galaxy_group] = button
         if new:
             async_add_entities(new)
 
@@ -58,17 +58,17 @@ class GalaxyGroupResetButton(GalaxyEntity, ButtonEntity):
 
     def __init__(self, entry, state, group: str, sia4) -> None:
         super().__init__(entry, state)
-        self.group = group
+        self.galaxy_group = group
         self._sia4 = sia4
         self._attr_unique_id = f"{entry.entry_id}_reset_{group}"
         self._attr_translation_placeholders = {"group": group}
 
     @property
     def available(self) -> bool:
-        gs = self._state.groups.get(self.group)
+        gs = self._state.groups.get(self.galaxy_group)
         return bool(
             self._sia4.available and gs is not None and gs.sia4_alarm == GROUP_ALARM_RESET_REQUIRED
         )
 
     async def async_press(self) -> None:
-        await sia4_command(self._sia4.set_alarm(self.group, "reset"), "reset")
+        await sia4_command(self._sia4.set_alarm(self.galaxy_group, "reset"), "reset")

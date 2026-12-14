@@ -230,7 +230,7 @@ async def async_setup_entry(
             if gid not in reset_sensors
         ]
         for sensor in new:
-            reset_sensors[sensor.group] = sensor
+            reset_sensors[sensor.galaxy_group] = sensor
         if new:
             async_add_entities(new)
 
@@ -370,16 +370,16 @@ class GalaxyGroupResetRequired(GalaxyEntity, BinarySensorEntity):
 
     def __init__(self, entry, state, group: str, sia4) -> None:
         super().__init__(entry, state)
-        self.group = group
+        self.galaxy_group = group
         self._sia4 = sia4
         self._attr_unique_id = f"{entry.entry_id}_reset_required_{group}"
         self._attr_translation_placeholders = {"group": group}
 
     @property
     def available(self) -> bool:
-        return bool(self._sia4.available and self.group in self._state.groups)
+        return bool(self._sia4.available and self.galaxy_group in self._state.groups)
 
     @property
     def is_on(self) -> bool:
-        gs = self._state.groups.get(self.group)
+        gs = self._state.groups.get(self.galaxy_group)
         return bool(gs and gs.sia4_alarm == GROUP_ALARM_RESET_REQUIRED)
