@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.0 — 2026-12-19
+
+- **Activity log.** Three new sensors on the panel device keep the events the
+  panel reports over SIA Level 3, each parsed into code, description, category,
+  zone and zone name, group, user, panel text and time:
+  - *Activity*: the latest event in one line, and the last 50 in its `events`
+    attribute for dashboards. History records every event.
+  - *Last set/unset*: the latest set or unset and who did it.
+  - *Last alarm*: the latest alarm and its zone.
+
+  They restore their last state, and *Activity* its list, after a restart. See
+  *Activity log* in the README. *Last event* is unchanged; like these sensors,
+  it comes from SIA3 only.
+
 ## 1.2.2 — 2026-12-14
 
 - **Ready for Home Assistant 2027.2.** The *reset required* sensor and the

@@ -28,10 +28,13 @@ from custom_components.honeywell_galaxy.sia_server import GalaxyState, GroupStat
 
 # Changing any of these orphans the entity and its history (E = entry id).
 STABLE_UNIQUE_IDS = {
+    "E_activity",
     "E_alarm_A",
     "E_configured_output_1002",
     "E_event_count",
     "E_event_log",
+    "E_last_alarm",
+    "E_last_arming",
     "E_last_heartbeat",
     "E_panel_ac_power",
     "E_panel_battery",

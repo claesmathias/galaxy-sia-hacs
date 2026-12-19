@@ -9,6 +9,15 @@
       "last_event": {
         "default": "mdi:shield-alert-outline"
       },
+      "activity": {
+        "default": "mdi:format-list-bulleted"
+      },
+      "last_arming": {
+        "default": "mdi:shield-account"
+      },
+      "last_alarm": {
+        "default": "mdi:alarm-light-outline"
+      },
       "panel_time": {
         "default": "mdi:clock-outline"
       },

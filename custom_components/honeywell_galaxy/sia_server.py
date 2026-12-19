@@ -48,6 +48,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable, Optional
 
+from .activity import group_key
 from .const import (
     ALARM_CODES,
     ARM_CODES,
@@ -413,10 +414,7 @@ class GalaxyState:
 
     def _apply_group_event(self, group, code, desc, uid, now) -> None:
         # Numeric groups 1–32 map to the A, B, ... keys used by the entities.
-        key = group
-        if group.isdigit() and 1 <= int(group) <= 32:
-            number = int(group)
-            key = chr(64 + number) if number <= 26 else f"G{number}"
+        key = group_key(group)
         state = self.groups.get(key)
         if state is None:
             state = self.groups[key] = GroupState(id=key)
