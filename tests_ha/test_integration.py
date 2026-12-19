@@ -1068,72 +1068,31 @@ async def test_receiver_only_alarm_panel_is_read_only(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_activity_sensors_log_sia3_events_and_restore(tmp_path):
-    from homeassistant.core import State
-
-    from custom_components.honeywell_galaxy.sensor import (
-        GalaxyActivitySensor,
-        GalaxyLastAlarmSensor,
-        GalaxyLastArmingSensor,
-    )
+async def test_last_event_records_the_parsed_event_block(tmp_path):
+    from custom_components.honeywell_galaxy.sensor import GalaxyEventLogSensor
     from custom_components.honeywell_galaxy.sia_server import _parse_new_event
 
     hass = HomeAssistant(str(tmp_path))
     entry, state = make_entry(), GalaxyState()
     attach(entry, state, server=MagicMock())
-    # An event from before the restart, restored from the last state.
-    previous = {
-        "code": "OP",
-        "description": "Opening (Disarm)",
-        "category": "arming",
-        "group_id": "A",
-        "user": "3",
-        "timestamp": "2026-12-18T07:00:00+01:00",
-    }
-    last = State("sensor.galaxy_activity", "Opening (Disarm) · group A · user 3", previous)
-    sensors = [
-        GalaxyActivitySensor(entry, state),
-        GalaxyLastArmingSensor(entry, state),
-        GalaxyLastAlarmSensor(entry, state),
-    ]
-    activity, arming, alarm = sensors
+    sensor = GalaxyEventLogSensor(entry, state)
+    sensor.hass = hass
     try:
-        for sensor in sensors:
-            sensor.hass = hass
-            sensor.async_write_ha_state = MagicMock()
-            sensor.async_get_last_state = AsyncMock(return_value=None)
-        activity.async_get_last_state = AsyncMock(return_value=last)
-        for sensor in sensors:
-            await sensor.async_added_to_hass()
-        assert activity.native_value == "Opening (Disarm) · group A · user 3"
-        assert arming.native_value is None and alarm.native_value is None
-
-        state.update_from_event(_parse_new_event(b"ti10:28/id007/ri1/CL"), "Mathias", "1")
-        state.update_from_event(_parse_new_event(b"ti10:30/ri1/BA1011"), "Front door", "1")
-        assert arming.native_value == "Closing (Arm) · group A · user 7 · “Mathias”"
-        assert arming.extra_state_attributes["user"] == "7"
-        assert alarm.native_value == "Burglary Alarm · zone 1011 Front door · group A"
-        assert alarm.extra_state_attributes["zone"] == 1011
-        events = activity.extra_state_attributes["events"]
-        assert [e["code"] for e in events] == ["BA", "CL", "OP"]  # newest first
-        assert "events" in activity._unrecorded_attributes
-
-        # A poll without new events does not rewrite the state.
-        writes = arming.async_write_ha_state.call_count
-        state.notify()
-        assert arming.async_write_ha_state.call_count == writes
-
-        # The activity log is restored from its own events attribute.
-        restarted = GalaxyActivitySensor(entry, GalaxyState())
-        restarted.hass = hass
-        restarted.async_get_last_state = AsyncMock(
-            return_value=State("sensor.galaxy_activity", "x", activity.extra_state_attributes)
-        )
-        await restarted.async_added_to_hass()
-        assert [e["code"] for e in restarted.extra_state_attributes["events"]] == [
-            "BA",
-            "CL",
-            "OP",
-        ]
+        assert "code" not in sensor.extra_state_attributes
+        state.update_from_event(_parse_new_event(b"ti10:28/id007/ri1/CL"), "Mathias", "012345")
+        attributes = sensor.extra_state_attributes
+        assert sensor.native_value == "CL — Closing (Arm)"
+        assert attributes["code"] == "CL"
+        assert attributes["user"] == "007"
+        assert attributes["group_id"] == "1"
+        assert attributes["text"] == "Mathias"
+        assert attributes["panel_time"] == "10:28"
+        assert attributes["raw"] == "ti10:28/id007/ri1/CL"
+        state.update_from_event(_parse_new_event(b"ti10:30/BA1011"), "Front door", "012345")
+        attributes = sensor.extra_state_attributes
+        assert attributes["zone"] == 1011 and attributes["zone_name"] == "Front door"
+        assert attributes["user"] is None
+        # The parsed fields are recorded; only the live snapshots are not.
+        assert sensor._unrecorded_attributes == {"recent_events", "groups", "zones"}
     finally:
         await hass.async_stop()

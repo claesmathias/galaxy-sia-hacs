@@ -48,7 +48,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable, Optional
 
-from .activity import group_key
 from .const import (
     ALARM_CODES,
     ARM_CODES,
@@ -360,6 +359,8 @@ class GalaxyState:
             "panel_date": event.get("date"),
             "peripheral": event.get("peripheral"),
             "is_alarm": event.get("is_alarm", True),
+            # The event block as received, e.g. ``ti10:28/id007/ri1/CL``.
+            "raw": event.get("raw", ""),
         }
         if event.get("value") is not None:
             entry["value"] = event["value"]
@@ -414,7 +415,10 @@ class GalaxyState:
 
     def _apply_group_event(self, group, code, desc, uid, now) -> None:
         # Numeric groups 1–32 map to the A, B, ... keys used by the entities.
-        key = group_key(group)
+        key = group
+        if group.isdigit() and 1 <= int(group) <= 32:
+            number = int(group)
+            key = chr(64 + number) if number <= 26 else f"G{number}"
         state = self.groups.get(key)
         if state is None:
             state = self.groups[key] = GroupState(id=key)

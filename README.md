@@ -34,9 +34,8 @@ newer**.
   Each zone is its own device, so it can be placed in the room it covers.
 - **Notifications**: SIA3 events sent to all or selected phones, with priorities
   and category or code filters.
-- **Activity log** (SIA3): every reported event parsed into code, description,
-  zone, group, user and time, plus the latest set/unset and the latest alarm;
-  see [Activity log](#activity-log).
+- **Activity log** (SIA3): the *Last event* sensor carries each received event
+  block, parsed, and history keeps every one; see [Activity log](#activity-log).
 - **Diagnostics**: panel clock and drift, panel version, heartbeats, event
   count, connection state.
 - **Multiple panels**: one config entry each.
@@ -102,7 +101,7 @@ connected to it:
 
 | Device | Entities |
 |---|---|
-| **Honeywell Galaxy** (the panel) | An alarm panel per group, a *Reset group* button and a *reset required* sensor per group (SIA4), AC power, battery, connectivity (overall, SIA and SIA4), last event, activity, last set/unset, last alarm, panel clock, time drift, panel version, last heartbeat, event count and a *Panel* device tracker |
+| **Honeywell Galaxy** (the panel) | An alarm panel per group, a *Reset group* button and a *reset required* sensor per group (SIA4), AC power, battery, connectivity (overall, SIA and SIA4), last event, panel clock, time drift, panel version, last heartbeat, event count and a *Panel* device tracker |
 | **One device per zone**, named after the zone | Open/closed state (SIA4), alarm, tamper, trouble and omitted. An *Omit* switch shows the omitted state; it omits and restores the zone only with the extra commands option on |
 | **Outputs** | Each configured output's on/off state, where the SIA4 poll covers its address (1001–1028) |
 
@@ -145,48 +144,29 @@ fired on the event bus as `honeywell_galaxy_sia_event`, for your own automations
 
 ## Activity log
 
-These sensors show the events the panel reports over **SIA Level 3**. SIA4
-polls the panel's state and reports no events, so with SIA4 alone they stay
-empty. *Last event* also comes from SIA3 only.
+The **Last event** sensor shows the latest event the panel reported over **SIA
+Level 3**. SIA4 polls the panel's state and reports no events, so with SIA4
+alone it stays empty.
 
-| Sensor | State | Keeps |
+Its state is the code and description (`CL — Closing (Arm)`). Its attributes
+are the event block, parsed:
+
+| Attribute | Example | From the event block |
 |---|---|---|
-| **Activity** | The latest event, in one line: `Closing (Arm) · group A · user 7 · “Mathias”` | Every event; the last 50 in the `events` attribute, newest first |
-| **Last set/unset** | The latest set or unset (`CL`, `CA`, `CP`, `CS`, `CG`, `OP`, `OA`, `OQ`, `OS`, `OG`) | That event |
-| **Last alarm** | The latest alarm (`BA`, `FA`, `PA`, `HA`, `TA` and the other alarm codes) | That event |
+| `event_time` | `2026-12-19 10:28:04` | When Home Assistant received it |
+| `code`, `description` | `CL`, `Closing (Arm)` | The two-letter SIA code |
+| `zone`, `zone_name` | `1011`, `Front door` | The number after the code, and that zone's name |
+| `group_id` | `1` | `ri`, as the panel sends it (group 1 is A) |
+| `user` | `007` | `id` |
+| `text` | `Mathias` | The ASCII block after the event: the zone or user label |
+| `panel_time`, `panel_date` | `10:28` | `ti` and `da`, the panel's own clock |
+| `peripheral`, `value` | | `pi` and `va`, when sent |
+| `raw` | `ti10:28/id007/ri1/CL` | The block as received |
 
-Each sensor's attributes are the fields of its latest event:
-
-| Attribute | Example | From |
-|---|---|---|
-| `timestamp` | `2026-12-19T10:28:04+01:00` | When Home Assistant received it |
-| `code`, `description` | `CL`, `Closing (Arm)` | The SIA event code |
-| `category` | `alarm`, `restore`, `trouble`, `arming` or `system` | The same categories as the notification filter |
-| `zone`, `zone_name` | `1011`, `Front door` | The zone number after the code, and the zone's name when the event arrived |
-| `group_id` | `A` | `ri`: group 1 is `A`, as on the alarm panel entities |
-| `user` | `7` | `id`: the user number, without leading zeros |
-| `text` | `Mathias` | The ASCII block the panel sends with the event: the user or zone label |
-| `panel_time`, `panel_date` | `10:28` | `ti` and `da`: the panel's own clock, when it sends them |
-| `account` | `012345` | The reporting account |
-
-All three restore their last state when Home Assistant restarts, and *Activity*
-restores its list. History records every event once, as a state change of
-*Activity*, so the logbook and history keep it for as long as the recorder keeps
-history. The `events` list is not saved in the database, so dashboards can show
-it without filling the database.
-
-A Markdown card that shows the log:
-
-```yaml
-type: markdown
-title: Alarm activity
-content: >
-  {% for e in state_attr('sensor.honeywell_galaxy_activity', 'events') or [] %}
-  **{{ as_timestamp(e.timestamp, 0) | timestamp_custom('%d/%m %H:%M') }}** {{ e.message }}
-  {% endfor %}
-```
-
-The entity ID depends on your device name; look it up on the panel's device page.
+These attributes are recorded, so **History** and the **Logbook** keep every
+event for as long as the recorder keeps history. The live snapshots
+(`recent_events`, `groups`, `zones`) are not saved in the database.
+`recent_events` holds the last 20 events since Home Assistant started.
 
 ## Alarms, tamper and reset
 

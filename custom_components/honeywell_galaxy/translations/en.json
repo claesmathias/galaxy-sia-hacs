@@ -449,15 +449,6 @@
       "last_event": {
         "name": "Last Event"
       },
-      "activity": {
-        "name": "Activity"
-      },
-      "last_arming": {
-        "name": "Last Set/Unset"
-      },
-      "last_alarm": {
-        "name": "Last Alarm"
-      },
       "panel_time": {
         "name": "Panel Time"
       },
