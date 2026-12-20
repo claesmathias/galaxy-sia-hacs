@@ -170,19 +170,28 @@ async def _async_start_receiver(hass, entry, data: GalaxyData, opts: dict) -> No
     )
     data.notifications = GalaxyNotifications(hass, entry.entry_id, data.state, opts)
     data.notifications.start()
+    data.server = server
     try:
         await server.start()
     except ReceiverPortError as exc:
-        # Another container/service owns the port. Keep SIA4 running; only
-        # passive SIA3 reception is unavailable.
+        # Another container/service owns the port, or the listen address is
+        # not up yet. Keep SIA4 running and keep trying to bind in the
+        # background; until then passive SIA3 reception is unavailable.
         _LOGGER.error(
-            "SIA receiver disabled: %s. Free the port or choose another "
-            "SIA event/IP-check port in the integration options.",
+            "SIA receiver not listening: %s. Retrying in the background; free "
+            "the port or choose another SIA event/IP-check port in the "
+            "integration options.",
             exc.strerror,
         )
         receiver_issue(hass, entry, exc)
+
+        def _bind_result(error) -> None:
+            receiver_issue(hass, entry, error)
+            if error is None:
+                _LOGGER.info("SIA receiver is listening now")
+
+        server.retry_start(_bind_result)
     else:
-        data.server = server
         receiver_issue(hass, entry, None)
 
 

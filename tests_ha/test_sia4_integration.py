@@ -197,16 +197,20 @@ async def test_sia4_options_step_stores_pin(tmp_path):
 
 @pytest.mark.asyncio
 async def test_busy_receiver_port_keeps_integration_running(tmp_path):
-    """Another container on the SIA port disables only the receiver."""
+    """Another container on the SIA port only delays the receiver."""
     import socket
 
     from homeassistant.helpers import issue_registry as ir
+
+    from custom_components.honeywell_galaxy import sia_server
 
     busy = socket.socket()
     busy.bind(("127.0.0.1", 0))
     busy.listen()
     port = busy.getsockname()[1]
     FakeSIA4Connection.instances.clear()
+    retry_min = sia_server.RECEIVER_RETRY_MIN
+    sia_server.RECEIVER_RETRY_MIN = 0.01
     hass = HomeAssistant(str(tmp_path))
     hass.config_entries = ConfigEntries(hass, {})
     await ir.async_load(hass)
@@ -238,17 +242,31 @@ async def test_busy_receiver_port_keeps_integration_running(tmp_path):
             ),
         ):
             assert await async_setup_entry(hass, entry)
-            assert entry.runtime_data.server is None  # receiver off
+            server = entry.runtime_data.server
+            assert not server.listening  # receiver not listening, retrying
             assert entry.runtime_data.sia4 is not None  # SIA4 still running
             issue = ir.async_get(hass).async_get_issue(DOMAIN, f"receiver_port_{entry.entry_id}")
             assert issue is not None and issue.translation_key == "receiver_port_in_use"
             assert issue.translation_placeholders["address"] == f"127.0.0.1:{port}"
+            # Once the other service frees the port, the receiver binds by itself.
+            busy.close()
+            for _ in range(200):
+                if server.listening:
+                    break
+                await asyncio.sleep(0.01)
+            assert server.listening
+            assert (
+                ir.async_get(hass).async_get_issue(DOMAIN, f"receiver_port_{entry.entry_id}")
+                is None
+            )
             assert await async_unload_entry(hass, entry)
+            assert not server.listening
             assert (
                 ir.async_get(hass).async_get_issue(DOMAIN, f"receiver_port_{entry.entry_id}")
                 is None
             )
     finally:
+        sia_server.RECEIVER_RETRY_MIN = retry_min
         busy.close()
         await hass.async_stop()
 

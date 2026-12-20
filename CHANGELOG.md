@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.4 — 2026-12-20
+
+- **Zone reads survive a dropped connection.** A connection reset, the panel
+  closing the connection (for example when it restarts) or a corrupted reply
+  during the tamper, true open/closed or fault read no longer turns that read
+  off until reload. Only a refusal from the panel, or three timeouts in a row,
+  turns a read off.
+- **No mixed-up replies after a failed request.** A SIA4 request that times
+  out or fails half-way now closes the connection, and SIA4 reconnects. Before,
+  a late reply could be taken as the answer to the next request, for example
+  after a failed panel clock read or a command that timed out.
+- **The SIA receiver retries a busy port.** When its port is taken, or the
+  listen address is not up yet when Home Assistant starts, the receiver keeps
+  trying to bind in the background (after 30 seconds, then up to every
+  5 minutes) instead of staying off until reload. The Repairs message clears
+  itself once it listens, and the *SIA online* sensor now exists from the start.
+- **The heartbeat watchdog keeps running.** An error in one check no longer
+  stops it, and a heartbeat restarts it if it ever ended.
+
 ## 1.2.3 — 2026-12-20
 
 - **Zone reads survive a network outage.** A timeout no longer turns off the

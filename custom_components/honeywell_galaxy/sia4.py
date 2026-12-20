@@ -50,7 +50,11 @@ outputs    C     ``OR<f>*<v>[G<g>]``   ``8``; all outputs of function f (in
 
 \* Documented by the openGalaxy project (https://github.com/mkontsek/openGalaxy,
 Galaxy.cpp/Galaxy.hpp), but not yet seen on the wire from a Flex. Optional
-reads the panel rejects are skipped for the rest of the session.
+reads the panel refuses are skipped until the integration is reloaded.
+
+A request that fails half-way (timeout, transport error, corrupt reply) closes
+the connection: a late reply would otherwise be taken as the answer to the
+next request. The caller then reconnects.
 
 Bitmaps: byte *n* is RIO *n* on line 1 and bit *k* (LSB first) is point *k+1*,
 so address ``1RRP`` is byte ``RR``, bit ``P-1`` (see :func:`decode_bitmap`).
@@ -76,6 +80,7 @@ module never logs a built block or a transport error message.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -160,7 +165,11 @@ class SIA4RejectError(SIA4Error):
     """The panel rejected a command (reject block, or no acknowledge)."""
 
 
-class SIA4TimeoutError(SIA4Error):
+class SIA4ConnectionError(SIA4Error):
+    """The connection failed or is closed; nothing was learned from the panel."""
+
+
+class SIA4TimeoutError(SIA4ConnectionError):
     """The panel did not answer in time."""
 
 
@@ -391,7 +400,7 @@ class SIA4Connection:
         except (OSError, asyncio.TimeoutError) as exc:
             # Never echo the transport message; it can carry request bytes.
             _LOGGER.debug("SIA4 TCP connect failed (%s)", type(exc).__name__)
-            raise SIA4Error(f"SIA4 connect failed ({type(exc).__name__})") from None
+            raise SIA4ConnectionError(f"SIA4 connect failed ({type(exc).__name__})") from None
         self._buffer = b""
 
     async def close(self) -> None:
@@ -404,38 +413,58 @@ class SIA4Connection:
         except (OSError, asyncio.TimeoutError, asyncio.CancelledError):
             pass
 
+    def _abort(self) -> None:
+        """Drop the connection at once, discarding any unread bytes."""
+        writer, self._writer, self._reader = self._writer, None, None
+        self._buffer = b""
+        if writer is not None:
+            with contextlib.suppress(Exception):
+                writer.close()
+
     async def _read_block(self) -> tuple[int, bytes]:
         while True:
-            parsed = parse_block(self._buffer)
+            try:
+                parsed = parse_block(self._buffer)
+            except SIA4Error:
+                # A corrupt stream: the next block boundary is unknown.
+                raise SIA4ConnectionError("SIA4 checksum mismatch") from None
             if parsed is not None:
                 function, data, self._buffer = parsed
                 return function, data
             if self._reader is None:
-                raise SIA4Error("SIA4 connection is closed")
+                raise SIA4ConnectionError("SIA4 connection is closed")
             try:
                 chunk = await asyncio.wait_for(self._reader.read(256), timeout=self._timeout)
             except asyncio.TimeoutError:
                 raise SIA4TimeoutError("SIA4 read timed out") from None
             except OSError as exc:
-                raise SIA4Error(f"SIA4 read failed ({type(exc).__name__})") from None
+                raise SIA4ConnectionError(f"SIA4 read failed ({type(exc).__name__})") from None
             if not chunk:
-                raise SIA4Error("SIA4 connection closed by panel")
+                raise SIA4ConnectionError("SIA4 connection closed by panel")
             self._buffer += chunk
 
     async def exchange(self, block: bytes) -> tuple[int, bytes]:
-        """Send one block and return the next (function, data) reply."""
+        """Send one block and return the next (function, data) reply.
+
+        Any failure before the reply is read, cancellation included, closes the
+        connection, so a late reply is never matched to a later request.
+        """
         async with self._lock:
             if self._writer is None:
-                raise SIA4Error("SIA4 connection is closed")
+                raise SIA4ConnectionError("SIA4 connection is closed")
             # Log the function and length only. The login block's payload is the
             # PIN, so the raw block bytes are never logged.
             _LOGGER.debug("SIA4 → fn=%s len=%d", _fn(block[1]), len(block) - 3)
             try:
-                self._writer.write(block)
-                await asyncio.wait_for(self._writer.drain(), timeout=self._timeout)
-            except (OSError, asyncio.TimeoutError) as exc:
-                raise SIA4Error(f"SIA4 write failed ({type(exc).__name__})") from None
-            function, data = await self._read_block()
+                try:
+                    self._writer.write(block)
+                    await asyncio.wait_for(self._writer.drain(), timeout=self._timeout)
+                except (OSError, asyncio.TimeoutError) as exc:
+                    raise SIA4ConnectionError(f"SIA4 write failed ({type(exc).__name__})") from None
+                function, data = await self._read_block()
+            except BaseException:
+                self._abort()
+                raise
             _LOGGER.debug("SIA4 ← fn=%s len=%d", _fn(function), len(data))
             return function, data
 
@@ -506,7 +535,7 @@ class SIA4Client:
 
     async def _read(self, command: bytes, *, extended: bool) -> bytes:
         if self._conn is None:
-            raise SIA4Error("SIA4 connection is closed")
+            raise SIA4ConnectionError("SIA4 connection is closed")
         function, data = await self._conn.exchange(build_read(command, extended=extended))
         if function in REJECTS:
             raise SIA4RejectError("SIA4 read was rejected")
@@ -517,7 +546,7 @@ class SIA4Client:
 
     async def _write(self, block: bytes) -> None:
         if self._conn is None:
-            raise SIA4Error("SIA4 connection is closed")
+            raise SIA4ConnectionError("SIA4 connection is closed")
         function, data = await self._conn.exchange(block)
         if function in ACKS:
             return
@@ -538,7 +567,7 @@ class SIA4Client:
     async def set_time(self, when: datetime) -> None:
         # The panel echoes TD writes instead of a bare ack; accept either.
         if self._conn is None:
-            raise SIA4Error("SIA4 connection is closed")
+            raise SIA4ConnectionError("SIA4 connection is closed")
         _LOGGER.debug("SIA4 writing panel clock %s", when.isoformat())
         function, data = await self._conn.exchange(build_time_write(when))
         if function not in (*ACKS, FN_EXTENDED):
@@ -559,11 +588,12 @@ class SIA4Client:
     async def _optional_read(self, command: bytes) -> Optional[set[int]]:
         """A bitmap read some panels may not support: None when refused.
 
-        A refused read is remembered and not sent again. A timeout drops the
-        session (the reply may still arrive late) but does not turn the read
-        off: a network outage times out whichever read is in flight. Only a
-        read that times out OPTIONAL_READ_TIMEOUTS times in a row, with no
-        answer in between, is taken as one the panel ignores.
+        A read the panel refuses (a reject block, or a reply that is not its
+        answer) is remembered and not sent again. A connection failure drops
+        the session but never turns the read off: a network outage or a panel
+        restart hits whichever read is in flight. Only a read that times out
+        OPTIONAL_READ_TIMEOUTS times in a row, with no answer in between, is
+        taken as one the panel ignores.
         """
         if command in self.unsupported_reads:
             return None
@@ -579,6 +609,8 @@ class SIA4Client:
                     command.decode(),
                     count,
                 )
+            raise
+        except SIA4ConnectionError:
             raise
         except SIA4Error as exc:
             self.unsupported_reads.add(command)

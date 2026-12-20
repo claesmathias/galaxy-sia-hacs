@@ -89,3 +89,124 @@ def test_every_connection_has_a_translated_issue():
     for connection in ("sia4", "sia3"):
         issue = strings[f"connection_lost_{connection}"]
         assert "{name}" in issue["title"] and issue["description"]
+
+
+class _Hass:
+    def async_create_background_task(self, coro, name):
+        import asyncio
+
+        return asyncio.ensure_future(coro)
+
+
+async def _wait_for(predicate, timeout=2.0):
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while not predicate():
+        assert loop.time() < end, "condition not reached"
+        await asyncio.sleep(0.01)
+
+
+@pytest.mark.asyncio
+async def test_sia4_runtime_reconnects_after_an_outage(monkeypatch):
+    """Connected, then the network goes, then it comes back: SIA4 recovers."""
+    from custom_components.honeywell_galaxy import sia4, sia4_runtime
+    from tests.test_sia4_client import FAKE_PIN, FakeConnection
+
+    monkeypatch.setattr(sia4_runtime, "_RECONNECT_MIN", 0.01)
+    monkeypatch.setattr(sia4_runtime, "_RECONNECT_MAX", 0.02)
+    down = [False]
+
+    class Network(FakeConnection):
+        async def connect(self):
+            if down[0]:
+                raise sia4.SIA4ConnectionError("SIA4 connect failed (OSError)")
+            await super().connect()
+
+        async def exchange(self, block):
+            if down[0]:
+                self.connected = False
+                raise sia4.SIA4TimeoutError("SIA4 read timed out")
+            return await super().exchange(block)
+
+    client = sia4.SIA4Client("panel.test", 10005, connection_factory=Network)
+    client.set_pin(FAKE_PIN)
+    state = GalaxyState()
+    runtime = SIA4Runtime(_Hass(), None, state, client, {})
+    runtime.interval = 0.01
+    runtime.start()
+    try:
+        await _wait_for(lambda: runtime.available)
+        down[0] = True
+        await _wait_for(lambda: not runtime.available and state.panel.sia4_online is False)
+        down[0] = False
+        await _wait_for(lambda: runtime.available and state.panel.sia4_online)
+        assert not client.unsupported_reads
+    finally:
+        await runtime.stop()
+
+
+@pytest.mark.asyncio
+async def test_sia4_runtime_reconnects_after_a_failed_clock_read(monkeypatch):
+    """A clock read that drops the connection is caught, then SIA4 reconnects."""
+    from datetime import datetime
+
+    from custom_components.honeywell_galaxy import sia4, sia4_runtime
+    from tests.test_sia4_client import FAKE_PIN, FakeConnection
+
+    monkeypatch.setattr(sia4_runtime, "_RECONNECT_MIN", 0.01)
+    connects = []
+
+    class ClockTimeout(FakeConnection):
+        async def connect(self):
+            connects.append(self)
+            await super().connect()
+
+        async def exchange(self, block):
+            _, data, _ = sia4.parse_block(block)
+            if data == b"TD" and len(connects) == 1:
+                self.connected = False  # as SIA4Connection does on a timeout
+                raise sia4.SIA4TimeoutError("SIA4 read timed out")
+            if data.startswith(b"TD"):
+                return sia4.FN_EXTENDED, b"TD*" + sia4.encode_td(datetime.now())
+            return await super().exchange(block)
+
+    client = sia4.SIA4Client("panel.test", 10005, connection_factory=ClockTimeout)
+    client.set_pin(FAKE_PIN)
+    hass = _Hass()
+    hass.config = type("Config", (), {"time_zone": "UTC"})()
+    runtime = SIA4Runtime(hass, None, GalaxyState(), client, {"sia4_time_sync": True})
+    runtime.interval = 0.01
+    runtime.start()
+    try:
+        await _wait_for(lambda: len(connects) >= 2 and runtime.available)
+    finally:
+        await runtime.stop()
+
+
+@pytest.mark.asyncio
+async def test_watchdog_survives_a_failed_check_and_restarts_if_ended(monkeypatch):
+    import asyncio
+
+    monitor = SIAWatchdog(GalaxyState())
+    calls = []
+
+    def broken_check():
+        calls.append(1)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(monitor, "check", broken_check)
+    try:
+        # A tiny interval makes the monitor check every few milliseconds.
+        monitor.heartbeat("ip_check", 0.005, "012345")
+        await _wait_for(lambda: len(calls) >= 2)  # still running after a failure
+        assert not monitor._task.done()
+        # A monitor that ended anyway is started again by the next heartbeat.
+        monitor._task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await monitor._task
+        monitor.heartbeat("ip_check", 0.005, "012345")
+        assert not monitor._task.done()
+    finally:
+        await monitor.stop()

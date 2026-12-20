@@ -591,3 +591,70 @@ async def test_receiver_accepts_any_account_without_filter_and_enforces_filter()
             assert await send(port, account) == expected
         finally:
             await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_busy_receiver_keeps_retrying_and_binds_once_free(monkeypatch):
+    """A busy port (or an address not up yet) is retried until it binds."""
+    import socket
+
+    from custom_components.honeywell_galaxy import sia_server
+    from custom_components.honeywell_galaxy.sia_server import (
+        GalaxySIAServer,
+        GalaxyState,
+        ReceiverPortError,
+    )
+
+    monkeypatch.setattr(sia_server, "RECEIVER_RETRY_MIN", 0.01)
+    monkeypatch.setattr(sia_server, "RECEIVER_RETRY_MAX", 0.02)
+    busy = socket.socket()
+    busy.bind(("127.0.0.1", 0))
+    busy.listen()
+    port = busy.getsockname()[1]
+    results = []
+    server = GalaxySIAServer(GalaxyState(), "127.0.0.1", port, 0, heartbeat_enabled=False)
+    try:
+        with pytest.raises(ReceiverPortError):
+            await server.start()
+        assert not server.listening
+        server.retry_start(results.append)
+        for _ in range(200):
+            if len(results) >= 2:
+                break
+            await asyncio.sleep(0.01)
+        assert len(results) >= 2 and all(isinstance(r, ReceiverPortError) for r in results)
+        busy.close()
+        for _ in range(200):
+            if server.listening:
+                break
+            await asyncio.sleep(0.01)
+        assert server.listening and results[-1] is None
+    finally:
+        busy.close()
+        await server.stop()
+    assert server._retry_task is None
+
+
+@pytest.mark.asyncio
+async def test_stop_ends_a_pending_receiver_retry(monkeypatch):
+    import socket
+
+    from custom_components.honeywell_galaxy import sia_server
+    from custom_components.honeywell_galaxy.sia_server import GalaxySIAServer, GalaxyState
+
+    monkeypatch.setattr(sia_server, "RECEIVER_RETRY_MIN", 0.05)
+    busy = socket.socket()
+    busy.bind(("127.0.0.1", 0))
+    busy.listen()
+    port = busy.getsockname()[1]
+    server = GalaxySIAServer(GalaxyState(), "127.0.0.1", port, 0, heartbeat_enabled=False)
+    try:
+        server.retry_start(lambda result: None)
+        task = server._retry_task
+        await server.stop()
+        assert task.done() and not server.listening
+        busy.close()
+        await asyncio.sleep(0.1)
+        assert not server.listening  # nothing binds after stop
+    finally:
+        busy.close()

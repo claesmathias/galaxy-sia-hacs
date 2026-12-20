@@ -468,6 +468,11 @@ class GalaxyState:
 
 
 HEARTBEAT_LEN = 26
+# Seconds between attempts to bind a receiver port that was busy, doubled after
+# each failed attempt.
+RECEIVER_RETRY_MIN = 30
+RECEIVER_RETRY_MAX = 300
+
 # How long to wait for the panel to close an IP-check connection after the echo.
 HEARTBEAT_CLOSE_TIMEOUT = 30
 
@@ -539,6 +544,8 @@ class GalaxySIAServer:
         self._event_srv = None
         self._hb_srv = None
         self._stopping = False
+        self._create_task = create_task or (lambda coro, name: asyncio.create_task(coro, name=name))
+        self._retry_task = None
         # Open panel connections, closed on stop so unloading never waits on them.
         self._writers: set = set()
 
@@ -571,8 +578,54 @@ class GalaxySIAServer:
             self._hb_port,
         )
 
+    @property
+    def listening(self) -> bool:
+        """Whether the event port is bound and accepting panel reports."""
+        return self._event_srv is not None
+
+    def retry_start(self, on_result: Callable) -> None:
+        """Keep trying to bind the ports in the background until it works.
+
+        ``on_result`` is called with the ``ReceiverPortError`` after each failed
+        attempt and with ``None`` once the receiver is listening. ``stop()``
+        ends the retries.
+        """
+        if self._retry_task is not None and not self._retry_task.done():
+            return
+        self._retry_task = self._create_task(
+            self._retry_loop(on_result), "Galaxy SIA receiver bind retry"
+        )
+
+    async def _retry_loop(self, on_result: Callable) -> None:
+        delay = RECEIVER_RETRY_MIN
+        while not self._stopping:
+            await asyncio.sleep(delay)
+            if self._stopping:
+                return
+            try:
+                await self.start()
+            except ReceiverPortError as exc:
+                _LOGGER.debug("SIA receiver still cannot bind: %s", exc.strerror)
+                result = exc
+                delay = min(RECEIVER_RETRY_MAX, delay * 2)
+            else:
+                result = None
+            try:
+                on_result(result)
+            except Exception:
+                # A failed report must not end the retries.
+                _LOGGER.exception("SIA receiver bind report failed")
+            if result is None:
+                return
+
     async def stop(self):
         self._stopping = True
+        # End a pending bind retry first, so it cannot bind after the close.
+        retry, self._retry_task = self._retry_task, None
+        if retry is not None and retry is not asyncio.current_task():
+            retry.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await retry
         await self.watchdog.stop()
         for server in (self._event_srv, self._hb_srv):
             if server:
@@ -580,7 +633,9 @@ class GalaxySIAServer:
         # Since Python 3.12 wait_closed() waits for open connections: close them.
         for writer in list(self._writers):
             writer.close()
-        for server in (self._event_srv, self._hb_srv):
+        servers = (self._event_srv, self._hb_srv)
+        self._event_srv = self._hb_srv = None
+        for server in servers:
             if server:
                 await server.wait_closed()
         _LOGGER.info("Galaxy SIA receiver stopped")

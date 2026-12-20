@@ -281,11 +281,11 @@
   "issues": {
     "receiver_port_in_use": {
       "title": "SIA receiver port {address} is already in use",
-      "description": "The Galaxy SIA receiver could not listen on {address} because another program or container already uses that port (for example a standalone SIA-Server, another receiver, or a Docker port mapping). Passive SIA Level 3 reception is off; SIA Level 4 control keeps working.\n\nFix it by stopping the other service, or open the integration options → SIA notifications and choose a free SIA event port or IP-check port (and point the panel's report destination at the new port). The integration retries when it reloads."
+      "description": "The Galaxy SIA receiver could not listen on {address} because another program or container already uses that port (for example a standalone SIA-Server, another receiver, or a Docker port mapping). Passive SIA Level 3 reception is off; SIA Level 4 control keeps working.\n\nFix it by stopping the other service, or open the integration options → SIA notifications and choose a free SIA event port or IP-check port (and point the panel's report destination at the new port). The integration keeps retrying in the background and this message clears itself once the port is free."
     },
     "receiver_port_failed": {
       "title": "SIA receiver could not listen on {address}",
-      "description": "The Galaxy SIA receiver could not open {address}. Check that the listen address exists on this host and that Home Assistant may bind the port. Passive SIA Level 3 reception is off; SIA Level 4 control keeps working."
+      "description": "The Galaxy SIA receiver could not open {address}. Check that the listen address exists on this host and that Home Assistant may bind the port. Passive SIA Level 3 reception is off until then; SIA Level 4 control keeps working. The integration keeps retrying in the background and this message clears itself once the receiver is listening."
     },
     "connection_lost_sia4": {
       "title": "{name}: SIA Level 4 connection to the panel lost",

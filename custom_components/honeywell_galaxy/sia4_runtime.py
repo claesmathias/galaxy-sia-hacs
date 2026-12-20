@@ -38,6 +38,7 @@ from .sia4 import (
     GROUP_STATE_TIME_LOCKED,
     GROUP_UNSET,
     SIA4Client,
+    SIA4ConnectionError,
     SIA4Error,
     SIA4RejectError,
     bitmap_addresses,
@@ -198,6 +199,9 @@ class SIA4Runtime:
                 )
                 backoff = _RECONNECT_MIN
                 await self._poll_loop()
+                if not self._stopping:
+                    # A failed clock read or command closed the connection.
+                    raise SIA4ConnectionError("SIA4 connection lost")
             except asyncio.CancelledError:
                 raise
             except SIA4Error as exc:

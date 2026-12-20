@@ -221,7 +221,7 @@ These are documented elsewhere but still not tested on a Flex by this project:
 |---|---|
 | Does the remote code's **level 8** pass a reset level (51.06, 51.07, 51.22) set to 7, or does 48.2 alone decide a SIA4 reset? | Sends the reset only while the panel reports *reset required*; if the panel refuses, it says to check 48.2 and restore any tamper. Otherwise reset at the keypad. |
 | What is the factory default of **Engineer Access 48.2**? | Not stated in any manual found; check it on the panel. |
-| Does a Flex answer the **true open** (`ZS201`), **tamper** (`ZS301`) and **fault** (`ZS701`) reads? | Polled by default; skipped from then on if the panel refuses them, with open/closed falling back to the combined read. |
+| Does a Flex answer the **true open** (`ZS201`), **tamper** (`ZS301`) and **fault** (`ZS701`) reads? | Polled by default; skipped until reload if the panel refuses them, with open/closed falling back to the combined read. A dropped connection never turns them off. |
 | Do **output functions** (`OR<function>`) work on a Flex? | Off until you turn on the extra commands option, like forced set and zone omit. |
 | What is the byte layout for **switching a single output** on a Flex? | Not implemented; outputs are switched by function number only. |
 | **Abort set** (`SA<g>*4`) | Never sent. |
@@ -295,8 +295,10 @@ receiver applies the events either way.
 | 10000 | Panel → Home Assistant | SIA3 event reports |
 | 10001 | Panel → Home Assistant | IP-check heartbeats |
 
-If a receiver port on the Home Assistant host is already taken, SIA4 keeps
-working and **Repairs** names the busy port.
+If a receiver port on the Home Assistant host is already taken, or the listen
+address is not up yet, SIA4 keeps working, **Repairs** names the port, and the
+receiver keeps trying to bind in the background (after 30 seconds, then up to
+every 5 minutes). The message clears itself once the receiver is listening.
 
 ## Troubleshooting
 
@@ -324,7 +326,7 @@ downloads the log. The PIN is never logged.
 | *Forced set, zone omit and output functions are off* | Turn on **Allow forced set, zone omit and output functions** under **Configure → SIA Level 4 control**. |
 | *The group is time locked* | The panel accepts no command for that group until the time lock ends. |
 | Repairs: *no panel connection is switched on* | Neither connection is on, so the entities stay unavailable. Switch on SIA Level 4 control or the SIA receiver under **Configure**. |
-| Repairs: *SIA receiver port … is already in use* | Stop the other program on that port, or choose another port under **Configure → SIA notifications**. |
+| Repairs: *SIA receiver port … is already in use* | Stop the other program on that port, or choose another port under **Configure → SIA notifications**. The receiver binds by itself once the port is free. |
 | Repairs: *SIA Level 4 connection to the panel lost*, or *SIA heartbeats from the panel stopped* | The panel or its network link is down. Check that the panel and its Ethernet module are on the network and that the IP address is right. The integration keeps retrying and the message clears itself once the panel answers. |
 
 **Reporting a problem.** Open an issue on the

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import time
 from datetime import datetime, timezone
 
 from .issues import ConnectionIssue
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _plain_task(coro, name):
@@ -59,7 +62,8 @@ class SIAWatchdog:
         self.connection_issue.set(False)
         if previous and previous["lost"]:
             self._emit(source, "connection_restored")
-        if self._task is None:
+        # Restart the monitor if it ever ended, so a loss is still detected.
+        if self._task is None or self._task.done():
             self._task = self._create_task(self._run(), "Galaxy SIA watchdog")
 
     def check(self):
@@ -101,7 +105,11 @@ class SIAWatchdog:
             # Poll at most every five seconds, without altering the advertised interval.
             delay = min([5, *(item["interval"] * self.threshold for item in self.sources.values())])
             await asyncio.sleep(delay)
-            self.check()
+            try:
+                self.check()
+            except Exception:
+                # One failed check must not end the monitoring.
+                _LOGGER.exception("SIA watchdog check failed")
 
     async def stop(self):
         if self._task:

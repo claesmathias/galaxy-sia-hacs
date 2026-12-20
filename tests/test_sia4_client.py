@@ -1,5 +1,6 @@
 """SIA4 client behaviour against a scripted in-memory connection."""
 
+import asyncio
 import logging
 from unittest.mock import AsyncMock, MagicMock
 
@@ -245,3 +246,126 @@ async def test_zone_omit_and_output_function_writes():
     assert [data for _, data in client._conn.sent[-2:]] == [b"SB1003*1", b"OR7*1G2"]
     with pytest.raises(sia4.SIA4RejectError):
         await client.zone_omit(1004, False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        sia4.SIA4ConnectionError("SIA4 read failed (ConnectionResetError)"),
+        sia4.SIA4ConnectionError("SIA4 connection closed by panel"),
+        sia4.SIA4ConnectionError("SIA4 checksum mismatch"),
+    ],
+)
+async def test_connection_failure_during_optional_read_keeps_it_on(error):
+    """A reset or a panel restart mid-read drops the session, not the read."""
+
+    class Reset(ScriptedConnection):
+        fail = True
+
+        async def exchange(self, block):
+            if sia4.parse_block(block)[1] == b"ZS201" and Reset.fail:
+                raise error
+            return await super().exchange(block)
+
+    ScriptedConnection.overrides = {}
+    client = sia4.SIA4Client("panel.test", 10005, connection_factory=Reset)
+    client.set_pin(FAKE_PIN)
+    await client.connect()
+    for _ in range(sia4.OPTIONAL_READ_TIMEOUTS + 1):
+        with pytest.raises(sia4.SIA4ConnectionError):
+            await client.poll(zone_alarm=False, zone_omit=False, zone_true_open=True)
+    assert not client.unsupported_reads
+    Reset.fail = False
+    snap = await client.poll(zone_alarm=False, zone_omit=False, zone_true_open=True)
+    assert snap.zones_true_open == {1003}
+
+
+@pytest.mark.asyncio
+async def test_optional_read_answered_with_another_reply_is_turned_off():
+    client = await _client({b"ZS701": (sia4.FN_ACK, b"")})
+    snap = await client.poll(zone_alarm=False, zone_omit=False, zone_fault=True)
+    assert snap.zone_fault is None
+    assert client.unsupported_reads == {b"ZS701"}
+
+
+async def _loopback_panel(handler):
+    """A local TCP server standing in for the panel (no network, no panel)."""
+    server = await asyncio.start_server(handler, "127.0.0.1", 0)
+    return server, server.sockets[0].getsockname()[1]
+
+
+@pytest.mark.asyncio
+async def test_timed_out_exchange_closes_the_connection():
+    """A late reply must never be read as the answer to the next request."""
+
+    async def silent(reader, writer):
+        await reader.read(256)  # never answers
+        await asyncio.sleep(1)
+        writer.close()
+
+    server, port = await _loopback_panel(silent)
+    try:
+        conn = sia4.SIA4Connection("127.0.0.1", port, timeout=0.1)
+        await conn.connect()
+        with pytest.raises(sia4.SIA4TimeoutError):
+            await conn.exchange(sia4.build_read(b"ZS1", extended=True))
+        assert not conn.connected
+        with pytest.raises(sia4.SIA4ConnectionError):
+            await conn.exchange(sia4.build_read(b"ZS1", extended=True))
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_exchange_closes_the_connection():
+    async def silent(reader, writer):
+        await reader.read(256)
+        await asyncio.sleep(1)
+        writer.close()
+
+    server, port = await _loopback_panel(silent)
+    try:
+        conn = sia4.SIA4Connection("127.0.0.1", port, timeout=5)
+        await conn.connect()
+        task = asyncio.create_task(conn.exchange(sia4.build_read(b"ZS1", extended=True)))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not conn.connected
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_panel_closing_the_connection_is_a_connection_error():
+    async def hang_up(reader, writer):
+        await reader.read(256)
+        writer.close()
+
+    server, port = await _loopback_panel(hang_up)
+    try:
+        conn = sia4.SIA4Connection("127.0.0.1", port, timeout=1)
+        await conn.connect()
+        with pytest.raises(sia4.SIA4ConnectionError):
+            await conn.exchange(sia4.build_read(b"ZS1", extended=True))
+        assert not conn.connected
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_refused_connect_is_a_connection_error():
+    import socket
+
+    free = socket.socket()
+    free.bind(("127.0.0.1", 0))
+    port = free.getsockname()[1]
+    free.close()
+    conn = sia4.SIA4Connection("127.0.0.1", port, timeout=1)
+    with pytest.raises(sia4.SIA4ConnectionError):
+        await conn.connect()
