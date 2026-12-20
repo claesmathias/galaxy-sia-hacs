@@ -180,7 +180,7 @@ async def test_refused_optional_read_is_skipped_from_then_on():
 
 
 @pytest.mark.asyncio
-async def test_unanswered_optional_read_drops_the_session_once():
+async def test_unanswered_optional_read_is_dropped_after_repeated_timeouts():
     class Timeout(ScriptedConnection):
         async def exchange(self, block):
             if sia4.parse_block(block)[1] == b"ZS301":
@@ -191,10 +191,44 @@ async def test_unanswered_optional_read_drops_the_session_once():
     client = sia4.SIA4Client("panel.test", 10005, connection_factory=Timeout)
     client.set_pin(FAKE_PIN)
     await client.connect()
-    with pytest.raises(sia4.SIA4TimeoutError):
-        await client.poll(zone_alarm=False, zone_omit=False, zone_tamper=True)
+    # Each timeout drops the session; only the last of a run turns the read off.
+    for _ in range(sia4.OPTIONAL_READ_TIMEOUTS):
+        assert b"ZS301" not in client.unsupported_reads
+        with pytest.raises(sia4.SIA4TimeoutError):
+            await client.poll(zone_alarm=False, zone_omit=False, zone_tamper=True)
+    assert client.unsupported_reads == {b"ZS301"}
     snap = await client.poll(zone_alarm=False, zone_omit=False, zone_tamper=True)
     assert snap.zone_tamper is None
+
+
+@pytest.mark.asyncio
+async def test_one_timed_out_optional_read_keeps_being_polled():
+    """A network outage times out whatever read is in flight: keep polling it."""
+
+    class Flaky(ScriptedConnection):
+        fail = True
+
+        async def exchange(self, block):
+            if sia4.parse_block(block)[1] == b"ZS301" and Flaky.fail:
+                raise sia4.SIA4TimeoutError("SIA4 read timed out")
+            return await super().exchange(block)
+
+    ScriptedConnection.overrides = {}
+    client = sia4.SIA4Client("panel.test", 10005, connection_factory=Flaky)
+    client.set_pin(FAKE_PIN)
+    await client.connect()
+    for _ in range(sia4.OPTIONAL_READ_TIMEOUTS - 1):
+        with pytest.raises(sia4.SIA4TimeoutError):
+            await client.poll(zone_alarm=False, zone_omit=False, zone_tamper=True)
+    Flaky.fail = False
+    snap = await client.poll(zone_alarm=False, zone_omit=False, zone_tamper=True)
+    assert snap.zone_tamper is not None
+    assert not client.unsupported_reads
+    # The answer reset the count: another outage starts from zero.
+    Flaky.fail = True
+    with pytest.raises(sia4.SIA4TimeoutError):
+        await client.poll(zone_alarm=False, zone_omit=False, zone_tamper=True)
+    assert not client.unsupported_reads
 
 
 @pytest.mark.asyncio

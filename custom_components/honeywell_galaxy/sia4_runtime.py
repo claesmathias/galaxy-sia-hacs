@@ -103,7 +103,7 @@ def refusal_key(mode: str, alarm: int | None, state: int | None) -> str:
 
 # Reconnect backoff in seconds, doubled after each failed session.
 _RECONNECT_MIN = 5
-_RECONNECT_MAX = 60
+_RECONNECT_MAX = 30
 
 
 class SIA4Runtime:
@@ -201,9 +201,12 @@ class SIA4Runtime:
             except asyncio.CancelledError:
                 raise
             except SIA4Error as exc:
+                # The messages are this module's own and carry no PIN or
+                # transport text, e.g. "SIA4 connect failed (TimeoutError)".
                 _LOGGER.warning(
-                    "SIA4 session dropped (%s); reconnecting in %ss",
+                    "SIA4 session dropped (%s: %s); reconnecting in %ss",
                     type(exc).__name__,
+                    exc,
                     backoff,
                 )
             except Exception:  # pragma: no cover - defensive

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.3 — 2026-12-20
+
+- **Zone reads survive a network outage.** A timeout no longer turns off the
+  tamper, true open/closed or fault read: during an outage it hits whichever
+  read is in flight, and the read stayed off until the integration was
+  reloaded. A read is now turned off only when the panel refuses it, or leaves
+  it unanswered three times in a row. The message that a read is no longer
+  polled is now a warning.
+- **Faster reconnect.** After a lost connection SIA4 retries after 5, 10 and
+  20 seconds and then every 30 seconds, instead of every 60.
+- **The log says why a session dropped**, for example a connect timeout, a read
+  timeout or a connection closed by the panel.
+
 ## 1.2.2 — 2026-12-14
 
 - **Ready for Home Assistant 2027.2.** The *reset required* sensor and the

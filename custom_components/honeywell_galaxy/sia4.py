@@ -359,6 +359,10 @@ CMD_VERSION = b"VN"
 CMD_TIME = b"TD"
 
 
+# An optional read is turned off after this many timeouts in a row.
+OPTIONAL_READ_TIMEOUTS = 3
+
+
 class SIA4Connection:
     """One framed, plaintext TCP connection to the panel's SIA4 port.
 
@@ -459,6 +463,8 @@ class SIA4Client:
         self.version = ""
         # Optional reads the panel refused; skipped from then on.
         self.unsupported_reads: set[bytes] = set()
+        # Consecutive timeouts per optional read, cleared when it answers.
+        self._read_timeouts: dict[bytes, int] = {}
 
     def set_pin(self, pin: str) -> None:
         if not pin or not str(pin).isascii() or not str(pin).isdigit():
@@ -553,26 +559,37 @@ class SIA4Client:
     async def _optional_read(self, command: bytes) -> Optional[set[int]]:
         """A bitmap read some panels may not support: None when refused.
 
-        A refused read is remembered and not sent again; a timeout also drops
-        the session (the reply may still arrive late), and the read is skipped
-        after reconnecting.
+        A refused read is remembered and not sent again. A timeout drops the
+        session (the reply may still arrive late) but does not turn the read
+        off: a network outage times out whichever read is in flight. Only a
+        read that times out OPTIONAL_READ_TIMEOUTS times in a row, with no
+        answer in between, is taken as one the panel ignores.
         """
         if command in self.unsupported_reads:
             return None
         try:
-            return decode_bitmap(await self._read(command, extended=True))
+            result = decode_bitmap(await self._read(command, extended=True))
         except SIA4TimeoutError:
-            self.unsupported_reads.add(command)
-            _LOGGER.info("SIA4 %s not answered; no longer polled", command.decode())
+            count = self._read_timeouts.get(command, 0) + 1
+            self._read_timeouts[command] = count
+            if count >= OPTIONAL_READ_TIMEOUTS:
+                self.unsupported_reads.add(command)
+                _LOGGER.warning(
+                    "SIA4 %s not answered %d times in a row; no longer polled",
+                    command.decode(),
+                    count,
+                )
             raise
         except SIA4Error as exc:
             self.unsupported_reads.add(command)
-            _LOGGER.info(
+            _LOGGER.warning(
                 "SIA4 %s not supported by the panel (%s); no longer polled",
                 command.decode(),
                 type(exc).__name__,
             )
             return None
+        self._read_timeouts.pop(command, None)
+        return result
 
     async def poll(
         self,
