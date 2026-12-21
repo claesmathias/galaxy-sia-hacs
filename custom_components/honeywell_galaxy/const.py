@@ -336,6 +336,10 @@ EXCEPTION_MESSAGES = {
     "sia4_command_unconfirmed": (
         "Panel did not confirm the SIA4 command; check the panel and connection"
     ),
+    "sia4_not_connected": (
+        "Not connected to the panel over SIA4; the command was not sent. The "
+        "integration keeps reconnecting"
+    ),
     "control_needs_sia4": "Enable SIA Level 4 control in the integration options to arm or unset",
     "omit_use_keypad": (
         "Omitting zones over SIA4 is off; turn on the extra SIA4 commands in the "

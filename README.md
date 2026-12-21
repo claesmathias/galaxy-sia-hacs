@@ -17,8 +17,10 @@ newer**.
 ## Features
 
 - **Alarm panel per group**: full set, part set and unset over SIA4. With only
-  SIA3 reports the group shows its state but cannot be controlled. An offline
-  panel is never shown as disarmed.
+  SIA3 reports the group shows its state but cannot be controlled; its state is
+  unknown until the first set or unset report, and an unset or system reset
+  ends a zone's alarm. An offline panel, or one not yet reported, is never
+  shown as disarmed.
 - **Live status** (SIA4): zone open/closed and tamper sensors, group set,
   part-set, unset and alarm state, output states and connectivity.
 - **Alarms and reset** (SIA4): a group shows *Triggered* only during an active
@@ -70,7 +72,11 @@ HACS → Integrations → Custom repositories as an **Integration**, install
      list the account numbers to accept.
 
    At least one is required. Setup itself does not contact the panel; SIA4
-   connects as soon as the entry loads and reconnects by itself.
+   connects as soon as the entry loads and reconnects by itself: after 5, 10
+   and 20 seconds, then every 30 seconds, and from 5 seconds again once a
+   session has polled the panel. A command sent while SIA4 is down is not sent
+   and says so. With SIA3 only and no IP-check heartbeats, a group is available
+   once the panel has sent a report.
 
 Optional, under the integration's **Configure** menu:
 
@@ -355,7 +361,7 @@ downloads the log. The PIN is never logged.
 | *The group is time locked* | The panel accepts no command for that group until the time lock ends. |
 | Repairs: *no panel connection is switched on* | Neither connection is on, so the entities stay unavailable. Switch on SIA Level 4 control or the SIA receiver under **Configure**. |
 | Repairs: *SIA receiver port … is already in use* | Stop the other program on that port, or choose another port under **Configure → SIA notifications**. The receiver binds by itself once the port is free. |
-| Repairs: *SIA Level 4 connection to the panel lost*, or *SIA heartbeats from the panel stopped* | The panel or its network link is down. Check that the panel and its Ethernet module are on the network and that the IP address is right. The integration keeps retrying and the message clears itself once the panel answers. |
+| Repairs: *SIA Level 4 connection to the panel lost*, or *SIA heartbeats from the panel stopped* | The panel or its network link is down. Check that the panel and its Ethernet module are on the network and that the IP address is right. The integration keeps retrying and the message clears itself once the connection has stayed up for 30 seconds, so a link that keeps dropping stays listed. |
 
 **Reporting a problem.** Open an issue on the
 [issue tracker](https://github.com/claesmathias/galaxy-sia-hacs/issues)

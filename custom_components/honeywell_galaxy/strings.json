@@ -505,6 +505,9 @@
     "sia4_command_unconfirmed": {
       "message": "Panel did not confirm the SIA4 command; check the panel and connection"
     },
+    "sia4_not_connected": {
+      "message": "Not connected to the panel over SIA4; the command was not sent. The integration keeps reconnecting"
+    },
     "control_needs_sia4": {
       "message": "Enable SIA Level 4 control in the integration options to arm or unset"
     },

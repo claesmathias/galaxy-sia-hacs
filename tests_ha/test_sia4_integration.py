@@ -358,6 +358,7 @@ async def test_lost_connection_shows_in_repairs_until_sia4_polls_again(tmp_path)
     """A lost link is listed under Repairs and clears itself on reconnect."""
     from homeassistant.helpers import issue_registry as ir
 
+    from custom_components.honeywell_galaxy import sia4_runtime
     from custom_components.honeywell_galaxy.issues import connection_issue
     from custom_components.honeywell_galaxy.sia4_runtime import SIA4Runtime
     from custom_components.honeywell_galaxy.sia_server import GalaxyState
@@ -391,13 +392,26 @@ async def test_lost_connection_shows_in_repairs_until_sia4_polls_again(tmp_path)
     issue = registry.async_get_issue(DOMAIN, issue_id)
     assert issue.translation_key == "connection_lost_sia4"
     assert issue.translation_placeholders["address"] == "panel.test:10005"
-    runtime.start()
-    for _ in range(50):
-        await asyncio.sleep(0.02)
-        if runtime.available:
-            break
-    assert runtime.available
-    assert registry.async_get_issue(DOMAIN, issue_id) is None
+    stable = sia4_runtime._STABLE_SECONDS
+    sia4_runtime._STABLE_SECONDS = 0.3
+    try:
+        runtime.start()
+        for _ in range(50):
+            await asyncio.sleep(0.02)
+            if runtime.available:
+                break
+        assert runtime.available
+        # The first poll alone does not end the outage: a link that keeps
+        # dropping must still show in Repairs.
+        assert registry.async_get_issue(DOMAIN, issue_id) is not None
+        runtime.interval = 0.05
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            if registry.async_get_issue(DOMAIN, issue_id) is None:
+                break
+        assert registry.async_get_issue(DOMAIN, issue_id) is None
+    finally:
+        sia4_runtime._STABLE_SECONDS = stable
     await runtime.stop()
     await hass.async_stop()
 

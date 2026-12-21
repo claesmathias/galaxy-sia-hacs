@@ -11,10 +11,11 @@ Before a group command is sent it is checked against the panel's group
 command table (:data:`.sia4.VALID_GROUP_COMMANDS`), so a command the panel
 would refuse gets a clear message instead.
 
-SIA4 connects automatically and reconnects with backoff, because its PIN is
-stored in the config entry. When no poll has
-succeeded for about two minutes a "connection lost" Repairs issue appears;
-the next successful poll clears it.
+SIA4 connects automatically and reconnects with backoff (5 s doubling to 30 s,
+back to 5 s once a session has polled), because its PIN is stored in the
+config entry. When the connection has not stayed up for about two minutes a
+"connection lost" Repairs issue appears; a session that stays up for 30
+seconds clears it.
 """
 
 from __future__ import annotations
@@ -102,9 +103,13 @@ def refusal_key(mode: str, alarm: int | None, state: int | None) -> str:
     return "group_not_ready"
 
 
-# Reconnect backoff in seconds, doubled after each failed session.
+# Reconnect backoff in seconds, doubled after each failed session and back to
+# the minimum once a session has polled the panel.
 _RECONNECT_MIN = 5
 _RECONNECT_MAX = 30
+# A session must stay up this long before it ends an outage for the Repairs
+# issue, so a connection that keeps dropping still raises it.
+_STABLE_SECONDS = 30
 
 
 class SIA4Runtime:
@@ -122,8 +127,16 @@ class SIA4Runtime:
     ):
         self.hass, self.entry, self.state, self.client = hass, entry, state, client
         self.connection_issue = connection_issue or ConnectionIssue()
-        # Loop time of the first failed attempt since the last good poll.
+        # Loop time of the first failed attempt since the connection was last
+        # stable, and of the current session's login.
         self._down_since: float | None = None
+        self._session_start: float | None = None
+        # The wait before the next reconnect. Back to the minimum once a session
+        # polls; a panel that accepts the login but never answers keeps backing off.
+        self._backoff = _RECONNECT_MIN
+        # Optional reads answered in the previous poll, to notice one turning off.
+        self._polled_tamper = False
+        self._polled_fault = False
         self.interval = max(1, int(opts.get("sia4_interval", 2)))
         self.zone_alarm = bool(opts.get("sia4_zone_alarm", True))
         self.zone_omit = bool(opts.get("sia4_zone_omit", True))
@@ -163,6 +176,7 @@ class SIA4Runtime:
         self._set_offline()
         self._down_since = None
         self.connection_issue.set(False)
+        self._session_start = None
         for gid in list(self._reset_issues):
             self._set_reset_issue(gid, False)
 
@@ -173,13 +187,17 @@ class SIA4Runtime:
             self.state.notify()
 
     async def _run(self) -> None:
-        backoff = _RECONNECT_MIN
+        self._backoff = _RECONNECT_MIN
         while not self._stopping:
             try:
                 _LOGGER.debug("SIA4 runtime connecting")
                 await self.client.connect()
+                self._session_start = asyncio.get_running_loop().time()
                 try:
                     version = await self.client.read_version()
+                except SIA4ConnectionError:
+                    # The connection is gone: the session failed.
+                    raise
                 except SIA4Error as exc:
                     # Keep the last known version: one failed read after a
                     # reconnect does not mean the panel changed.
@@ -197,7 +215,6 @@ class SIA4Runtime:
                     "SIA4 connected to panel%s",
                     f" ({self.version})" if self.version else "",
                 )
-                backoff = _RECONNECT_MIN
                 await self._poll_loop()
                 if not self._stopping:
                     # A failed clock read or command closed the connection.
@@ -211,18 +228,18 @@ class SIA4Runtime:
                     "SIA4 session dropped (%s: %s); reconnecting in %ss",
                     type(exc).__name__,
                     exc,
-                    backoff,
+                    self._backoff,
                 )
             except Exception:  # pragma: no cover - defensive
-                _LOGGER.exception("SIA4 session error; reconnecting in %ss", backoff)
+                _LOGGER.exception("SIA4 session error; reconnecting in %ss", self._backoff)
             finally:
                 await self.client.close()
                 self._set_offline()
             if self._stopping:
                 break
             self._session_failed()
-            await asyncio.sleep(backoff)
-            backoff = min(_RECONNECT_MAX, backoff * 2)
+            await asyncio.sleep(self._backoff)
+            self._backoff = min(_RECONNECT_MAX, self._backoff * 2)
 
     def _session_failed(self) -> None:
         now = asyncio.get_running_loop().time()
@@ -263,23 +280,24 @@ class SIA4Runtime:
         tz = _zoneinfo(self.hass)
         local = datetime.now(tz).replace(tzinfo=None, microsecond=0)
         # Read the panel clock first so we only write when it actually drifts.
+        # A failed read writes nothing: after a dropped connection the write
+        # cannot work, and an unread clock may well be right.
         try:
             async with self._lock:
                 panel = await self.client.read_time()
         except SIA4Error as exc:
-            _LOGGER.debug("SIA4 clock read failed (%s)", type(exc).__name__)
-            panel = None
-        if panel is not None:
-            year, month, day, hour, minute, second = panel
-            try:
-                panel_dt = datetime(year, month, day, hour, minute, second)
-            except ValueError:
-                panel_dt = None
-            if panel_dt is not None:
-                drift = int((panel_dt - local).total_seconds())
-                self.state.panel.time_drift_s = drift
-                if abs(drift) <= self.time_tolerance:
-                    return
+            _LOGGER.debug("SIA4 clock read failed (%s); not writing it", type(exc).__name__)
+            return
+        year, month, day, hour, minute, second = panel
+        try:
+            panel_dt = datetime(year, month, day, hour, minute, second)
+        except ValueError:
+            panel_dt = None  # an invalid panel date: write the clock
+        if panel_dt is not None:
+            drift = int((panel_dt - local).total_seconds())
+            self.state.panel.time_drift_s = drift
+            if abs(drift) <= self.time_tolerance:
+                return
         try:
             async with self._lock:
                 await self.client.set_time(local)
@@ -291,8 +309,14 @@ class SIA4Runtime:
     # ── state mapping ──────────────────────────────────────────────────────
     def _apply(self, snapshot) -> None:
         self.available = True
-        self._down_since = None
-        self.connection_issue.set(False)
+        self._backoff = _RECONNECT_MIN
+        if (
+            self._session_start is None
+            or asyncio.get_running_loop().time() - self._session_start >= _STABLE_SECONDS
+        ):
+            # Up long enough: the outage, and its Repairs issue, are over.
+            self._down_since = None
+            self.connection_issue.set(False)
         self.version = snapshot.version or self.version
         # SIA4 has its own status; panel.online and sia_online follow the
         # SIA3 receiver's heartbeats.
@@ -316,6 +340,7 @@ class SIA4Runtime:
                 )
             group.armed, group.part_set = armed, part_set
             group.sia4_state = value
+            group.state_known = True
             if index < len(snapshot.group_alarm):
                 if group.sia4_alarm != snapshot.group_alarm[index] and group.sia4_alarm is not None:
                     _LOGGER.debug(
@@ -341,6 +366,12 @@ class SIA4Runtime:
             | (snapshot.zone_tamper or set())
             | (snapshot.zone_fault or set())
         )
+        # A tamper or fault read just turned off: clear what it set, rather than
+        # keep it forever. SIA3 tamper reports set it again.
+        clear_tamper = self._polled_tamper and snapshot.zone_tamper is None
+        clear_fault = self._polled_fault and snapshot.zone_fault is None
+        self._polled_tamper = snapshot.zone_tamper is not None
+        self._polled_fault = snapshot.zone_fault is not None
         for zone_number in self.state.zone_addresses() | reported:
             zone = self.state.zones.get(zone_number)
             if zone is None:
@@ -362,11 +393,15 @@ class SIA4Runtime:
                 if zone.tamper != tampered:
                     _LOGGER.debug("SIA4 zone %s tamper %s", zone_number, tampered)
                 zone.tamper = tampered
+            elif clear_tamper:
+                zone.tamper = False
             if snapshot.zone_fault is not None:
                 faulty = zone_number in snapshot.zone_fault
                 if zone.fault != faulty:
                     _LOGGER.debug("SIA4 zone %s fault %s", zone_number, faulty)
                 zone.fault = faulty
+            elif clear_fault:
+                zone.fault = False
             if self.zone_alarm:
                 zone.alarm = zone_number in snapshot.zone_alarm
             if self.zone_omit:
@@ -399,12 +434,18 @@ class SIA4Runtime:
         if not self.extra_commands:
             raise SIA4CommandNotAllowed("extra_commands_off")
 
+    def _require_connection(self) -> None:
+        """Nothing can be sent while the session is down: say so plainly."""
+        if not self.client.connected:
+            raise SIA4CommandNotAllowed("sia4_not_connected")
+
     async def set_alarm(self, group, mode: str) -> None:
         value = SUPPORTED_MODES.get(mode)
         if value is None:
             raise SIA4UnsupportedMode(f"SIA4 has no command for {mode}")
         if mode in EXTRA_MODES:
             self._require_extra_commands()
+        self._require_connection()
         index = group_index(group)
         gs = self.state.groups.get(group_id(index))
         if gs is not None and not group_command_allowed(gs.sia4_alarm, gs.sia4_state, value):
@@ -426,6 +467,7 @@ class SIA4Runtime:
 
     async def set_zone_omit(self, zone: int, omit: bool) -> None:
         self._require_extra_commands()
+        self._require_connection()
         try:
             async with self._lock:
                 await self.client.zone_omit(int(zone), omit)
@@ -434,6 +476,7 @@ class SIA4Runtime:
 
     async def set_output_function(self, function: int, on: bool, group=None) -> None:
         self._require_extra_commands()
+        self._require_connection()
         wire_group = 0 if group in (None, "", 0, "0", "all") else group_index(group) + 1
         try:
             async with self._lock:

@@ -387,6 +387,54 @@ class TestGalaxySIAServerEventHandler:
             await srv.stop()
 
     @pytest.mark.asyncio
+    async def test_report_that_goes_silent_applies_acknowledged_events(self, monkeypatch):
+        """Blocks already acknowledged are delivered as far as the panel knows."""
+        from custom_components.honeywell_galaxy import sia_server
+
+        monkeypatch.setattr(sia_server, "REPORT_BLOCK_TIMEOUT", 0.2)
+        state = GalaxyState()
+        port = _find_free_port()
+        srv = GalaxySIAServer(state, "127.0.0.1", port, _find_free_port())
+        await srv.start()
+        try:
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(_build_block(0x23, b"543210"))
+            writer.write(_build_block(0x4E, b"ti11:46/BA1011"))
+            await writer.drain()
+            ack = _make_ack()
+            for _ in range(2):
+                assert await asyncio.wait_for(reader.readexactly(len(ack)), timeout=3) == ack
+            # The panel sends nothing more and keeps the connection open.
+            for _ in range(100):
+                if 1011 in state.zones:
+                    break
+                await asyncio.sleep(0.02)
+            assert state.zones[1011].alarm is True
+            writer.close()
+        finally:
+            await srv.stop()
+
+    @pytest.mark.asyncio
+    async def test_stop_during_a_report_applies_acknowledged_events(self):
+        """Shutdown closes the connection: blocks already acknowledged still count."""
+        state = GalaxyState()
+        port = _find_free_port()
+        srv = GalaxySIAServer(state, "127.0.0.1", port, _find_free_port())
+        await srv.start()
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        try:
+            writer.write(_build_block(0x23, b"543210"))
+            writer.write(_build_block(0x4E, b"ti11:46/BA1011"))
+            await writer.drain()
+            ack = _make_ack()
+            for _ in range(2):
+                assert await asyncio.wait_for(reader.readexactly(len(ack)), timeout=3) == ack
+        finally:
+            await asyncio.wait_for(srv.stop(), timeout=5)
+            writer.close()
+        assert state.zones[1011].alarm is True
+
+    @pytest.mark.asyncio
     async def test_close_in_the_middle_of_a_block_applies_nothing(self):
         state = GalaxyState()
         port = _find_free_port()

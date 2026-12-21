@@ -210,3 +210,124 @@ async def test_watchdog_survives_a_failed_check_and_restarts_if_ended(monkeypatc
         assert not monitor._task.done()
     finally:
         await monitor.stop()
+
+
+@pytest.mark.asyncio
+async def test_sia4_backoff_grows_while_the_panel_answers_only_the_login(monkeypatch, caplog):
+    """A panel holding a stale session accepts the login but answers nothing."""
+    import logging
+
+    from custom_components.honeywell_galaxy import sia4, sia4_runtime
+    from tests.test_sia4_client import FAKE_PIN, FakeConnection
+
+    monkeypatch.setattr(sia4_runtime, "_RECONNECT_MIN", 0.01)
+    monkeypatch.setattr(sia4_runtime, "_RECONNECT_MAX", 0.04)
+
+    class LoginOnly(FakeConnection):
+        async def exchange(self, block):
+            if sia4.parse_block(block)[0] == sia4.FN_LOGIN:
+                return await super().exchange(block)
+            self.connected = False  # as SIA4Connection does on a timeout
+            raise sia4.SIA4TimeoutError("SIA4 read timed out")
+
+    client = sia4.SIA4Client("panel.test", 10005, connection_factory=LoginOnly)
+    client.set_pin(FAKE_PIN)
+    runtime = SIA4Runtime(_Hass(), None, GalaxyState(), client, {})
+    caplog.set_level(logging.INFO, logger=sia4_runtime.__name__)
+    runtime.start()
+    try:
+        await _wait_for(lambda: caplog.text.count("reconnecting in 0.04s") >= 2)
+        # The version read timed out: never logged as connected.
+        assert "SIA4 connected to panel" not in caplog.text
+        assert not runtime.available
+    finally:
+        await runtime.stop()
+
+
+@pytest.mark.asyncio
+async def test_sia4_backoff_starts_afresh_after_a_session_that_polled(monkeypatch, caplog):
+    import logging
+
+    from custom_components.honeywell_galaxy import sia4, sia4_runtime
+    from tests.test_sia4_client import FAKE_PIN, FakeConnection
+
+    monkeypatch.setattr(sia4_runtime, "_RECONNECT_MIN", 0.01)
+    monkeypatch.setattr(sia4_runtime, "_RECONNECT_MAX", 0.04)
+
+    class DropsAfterOnePoll(FakeConnection):
+        """Each connection answers one full poll, then times out."""
+
+        polled = False
+
+        async def exchange(self, block):
+            data = sia4.parse_block(block)[1]
+            if data == b"ZS1" and self.polled:
+                self.connected = False
+                raise sia4.SIA4TimeoutError("SIA4 read timed out")
+            if data == b"OR1000":
+                self.polled = True
+            return await super().exchange(block)
+
+    client = sia4.SIA4Client("panel.test", 10005, connection_factory=DropsAfterOnePoll)
+    client.set_pin(FAKE_PIN)
+    runtime = SIA4Runtime(_Hass(), None, GalaxyState(), client, {})
+    runtime.interval = 0.01
+    caplog.set_level(logging.WARNING, logger=sia4_runtime.__name__)
+    runtime.start()
+    try:
+        await _wait_for(lambda: caplog.text.count("reconnecting in") >= 3)
+        # Every session polled, so the wait never grows.
+        assert caplog.text.count("reconnecting in 0.01s") == caplog.text.count("reconnecting in")
+    finally:
+        await runtime.stop()
+
+
+@pytest.mark.asyncio
+async def test_clock_is_not_written_when_it_could_not_be_read():
+    from custom_components.honeywell_galaxy import sia4
+
+    client = AsyncMock()
+    client.read_time.side_effect = sia4.SIA4RejectError("SIA4 read was rejected")
+    hass = _Hass()
+    hass.config = type("Config", (), {"time_zone": "UTC"})()
+    runtime = SIA4Runtime(hass, None, GalaxyState(), client, {"sia4_time_sync": True})
+    await runtime._maybe_sync_time()
+    client.set_time.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_tamper_and_fault_clear_when_their_read_turns_off():
+    from custom_components.honeywell_galaxy.sia4 import SIA4Poll
+
+    state = GalaxyState()
+    runtime = SIA4Runtime(_Hass(), None, state, AsyncMock(), {})
+    runtime._apply(SIA4Poll(zone_tamper={1011}, zone_fault={1012}))
+    assert state.zones[1011].tamper and state.zones[1012].fault
+    runtime._apply(SIA4Poll(zone_tamper={1011}, zone_fault={1012}))
+    runtime._apply(SIA4Poll())  # both reads just turned off
+    assert not state.zones[1011].tamper and not state.zones[1012].fault
+    # From then on SIA3 owns tamper: a later poll does not touch it.
+    state.zones[1011].tamper = True
+    runtime._apply(SIA4Poll())
+    assert state.zones[1011].tamper
+
+
+@pytest.mark.asyncio
+async def test_commands_say_not_connected_while_sia4_is_down():
+    from unittest.mock import MagicMock
+
+    from custom_components.honeywell_galaxy.sia4_runtime import SIA4CommandNotAllowed
+
+    client = MagicMock()
+    client.connected = False
+    client.group_command = AsyncMock()
+    runtime = SIA4Runtime(_Hass(), None, GalaxyState(), client, {"sia4_extra_commands": True})
+    for command in (
+        runtime.set_alarm("A", "away"),
+        runtime.set_zone_omit(1011, True),
+        runtime.set_output_function(7, True),
+    ):
+        with pytest.raises(SIA4CommandNotAllowed) as caught:
+            await command
+        assert caught.value.key == "sia4_not_connected"
+    client.group_command.assert_not_called()

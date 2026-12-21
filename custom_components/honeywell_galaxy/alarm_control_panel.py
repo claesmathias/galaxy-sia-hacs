@@ -4,6 +4,11 @@ With SIA4 the state follows the panel's group state (SA92) and group alarm
 (SA91): *Triggered* only while the group is in alarm. A group whose alarm is
 over but that still needs a reset shows its real armed state, with
 ``reset_required`` set; the group's Reset button and Repairs issue go with it.
+
+With SIA3 only, the state follows set and unset reports and is unknown until
+the first one; any zone in alarm shows *Triggered* until its restore, an unset
+or a system reset. Without IP-check heartbeats the entity is available once a
+report has arrived.
 """
 
 from __future__ import annotations
@@ -97,7 +102,12 @@ class GalaxyAlarmPanel(GalaxyEntity, AlarmControlPanelEntity):
     def available(self):
         if self._sia4 is not None:
             return self._sia4.available and self._group in self._state.groups
-        return self._state.panel.online
+        panel = self._state.panel
+        if panel.sia_online is not None:
+            # Heartbeats are monitored: they decide.
+            return panel.online
+        # No heartbeats (IP-check is optional): available once a report arrived.
+        return self._state.event_total > 0
 
     @property
     def alarm_state(self):
@@ -109,8 +119,10 @@ class GalaxyAlarmPanel(GalaxyEntity, AlarmControlPanelEntity):
                 return AlarmControlPanelState.TRIGGERED
         elif any(z.alarm for z in self._state.zones.values()):
             return AlarmControlPanelState.TRIGGERED
-        if gs is None:
-            return AlarmControlPanelState.DISARMED
+        if gs is None or not gs.state_known:
+            # Never reported since Home Assistant started: unknown, never a
+            # guessed "Disarmed".
+            return None
         if gs.armed:
             return (
                 AlarmControlPanelState.ARMED_HOME

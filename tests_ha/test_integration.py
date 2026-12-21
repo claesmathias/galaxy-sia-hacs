@@ -1051,10 +1051,24 @@ async def test_receiver_only_alarm_panel_is_read_only(tmp_path):
     try:
         assert panel.supported_features == AlarmControlPanelEntityFeature(0)
         assert not panel.available
-        state.panel.online = True
+        # Nothing reported since start: the armed state is unknown, not unset.
+        assert panel.alarm_state is None
+        # Without IP-check heartbeats, the first report makes it available.
+        state.update_from_event(_parse_new_event(b"ti10:28/BA1011"))
+        assert panel.available
+        assert panel.alarm_state is AlarmControlPanelState.TRIGGERED
+        state.update_from_event(_parse_new_event(b"CLA"))
+        assert panel.alarm_state is AlarmControlPanelState.TRIGGERED  # zone still in alarm
+        # An unset cancels the alarm: SIA3 sends no restore for it.
+        state.update_from_event(_parse_new_event(b"OPA"))
         assert panel.alarm_state is AlarmControlPanelState.DISARMED
         state.update_from_event(_parse_new_event(b"CLA"))
         assert panel.alarm_state is AlarmControlPanelState.ARMED_AWAY
+        # Once heartbeats are monitored they decide.
+        state.panel.sia_online, state.panel.online = False, False
+        assert not panel.available
+        state.panel.sia_online, state.panel.online = True, True
+        assert panel.available
         with pytest.raises(HomeAssistantError, match="SIA Level 4"):
             await panel.async_alarm_arm_away()
         with pytest.raises(HomeAssistantError, match="Night setting"):

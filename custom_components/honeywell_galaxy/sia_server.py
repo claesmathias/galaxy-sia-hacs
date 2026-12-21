@@ -211,6 +211,9 @@ class GroupState:
     last_user: str = ""
     sia4_state: int | None = None
     sia4_alarm: int | None = None
+    # Whether a set or unset (SIA3) or a group state (SIA4) was ever reported;
+    # until then the armed state is unknown, not "unset".
+    state_known: bool = False
 
 
 @dataclass
@@ -427,8 +430,15 @@ class GalaxyState:
             state.last_user = uid
         if code in ARM_CODES:
             state.armed, state.part_set = True, code == "CG"
+            state.state_known = True
         elif code in DISARM_CODES:
             state.armed, state.part_set = False, False
+            state.state_known = True
+        if code in DISARM_CODES or code == "OR":
+            # An unset or a system reset ends the alarm: SIA3 reports no restore
+            # for a zone whose alarm was cancelled at the keypad.
+            for zone in self.zones.values():
+                zone.alarm = False
 
     def emit_event(self, event):
         """Publish a panel or receiver-health event without exposing config."""
@@ -470,6 +480,8 @@ class GalaxyState:
 
 
 HEARTBEAT_LEN = 26
+# Seconds to wait for the next block of a report; a panel may pause first.
+REPORT_BLOCK_TIMEOUT = 20
 # Seconds between attempts to bind a receiver port that was busy, doubled after
 # each failed attempt.
 RECEIVER_RETRY_MIN = 30
@@ -667,16 +679,22 @@ class GalaxySIAServer:
             for _ in range(512):
                 try:
                     # A panel may pause for several seconds before ending the report.
-                    header = await asyncio.wait_for(reader.readexactly(2), timeout=20)
-                except asyncio.IncompleteReadError as exc:
-                    if exc.partial or not account or self._stopping:
+                    header = await asyncio.wait_for(
+                        reader.readexactly(2), timeout=REPORT_BLOCK_TIMEOUT
+                    )
+                except (asyncio.IncompleteReadError, asyncio.TimeoutError) as exc:
+                    if getattr(exc, "partial", b"") or not account:
                         raise
-                    # Closed between blocks: everything sent was acknowledged.
+                    # Closed or silent between blocks: every block sent was
+                    # acknowledged, so the panel will not send these again.
                     if event:
                         pending.append((event, text))
                     _LOGGER.debug(
-                        "Report from %s ended by closing the connection (%d events)",
+                        "Report from %s ended by %s (%d events)",
                         addr,
+                        "a timeout"
+                        if isinstance(exc, asyncio.TimeoutError)
+                        else "closing the connection",
                         len(pending),
                     )
                     self._apply(pending, account)
@@ -718,9 +736,10 @@ class GalaxySIAServer:
                 elif cmd == CMD_END_OF_DATA:
                     if event:
                         pending.append((event, text))
+                    # Acknowledged, so the panel will not resend it: apply it even
+                    # while stopping, or the events would be lost.
+                    self._apply(pending, account)
                     await reply(_make_ack())
-                    if not self._stopping:
-                        self._apply(pending, account)
                     return
                 else:
                     return await reply(_make_reject())

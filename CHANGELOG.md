@@ -2,6 +2,34 @@
 
 ## 1.3.0 — 2026-12-21
 
+Includes 1.2.4, which was not released on its own.
+
+- **No lost reports.** A report whose panel goes quiet for 20 seconds, or that
+  is cut off by a Home Assistant restart, now applies the events whose blocks
+  were already acknowledged. The panel takes those as delivered and does not
+  send them again, so they were lost before.
+- **SIA4 reconnects more sensibly.** The wait between attempts starts again at
+  5 seconds only after a session has actually polled the panel. A panel that
+  accepts the login but answers nothing, as one still holding an old session
+  does, is retried less and less often (up to every 30 seconds) instead of every
+  few seconds. A version read that fails after the login now ends the session
+  instead of logging *connected* first.
+- **A connection that keeps dropping shows in Repairs.** The *SIA Level 4
+  connection lost* issue clears only once the connection has stayed up for
+  30 seconds, not after one good poll.
+- **The panel clock is written only after it was read.** A failed clock read no
+  longer leads to a write that cannot work, or to an hourly unchecked write.
+- **Tamper and fault do not get stuck.** If the tamper or fault read is turned
+  off, the zones' values from it are cleared instead of kept until restart.
+- **Commands while disconnected** say that SIA4 is not connected and nothing
+  was sent, instead of *the panel did not confirm the command*.
+- **SIA3 only:**
+  - Without IP-check heartbeats a group's alarm panel is available once the
+    panel has sent a report; before, it stayed unavailable.
+  - The state is unknown until the first set or unset report, instead of
+    *Disarmed* after every restart.
+  - An unset or system reset ends a zone's alarm, so *Triggered* does not stay
+    on when the panel sends no restore.
 - **Activity log.** The *Last event* sensor now carries the parsed event block
   of the latest SIA3 event as recorded attributes: code, description, zone and
   zone name, group, user, panel text, panel time and date, peripheral, value
