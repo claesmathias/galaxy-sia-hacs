@@ -217,41 +217,6 @@ A reset from Home Assistant is **not reported** over SIA3: the panel sends no
 example *FAULT RST MGR.*). The event log and notifications therefore do not show
 it; the *reset required* sensor turning off does.
 
-**Reset on the alarm panel card.** Home Assistant's alarm panel card has fixed
-set and unset buttons, and an integration cannot add one. Stack it with the
-group's **Reset group** button, shown only while the panel needs a reset.
-Replace the entity IDs with your own:
-
-```yaml
-type: vertical-stack
-cards:
-  - type: alarm-panel
-    entity: alarm_control_panel.galaxy_group_a
-    states:
-      - arm_home
-      - arm_away
-  - type: conditional
-    conditions:
-      - condition: state
-        entity: binary_sensor.galaxy_group_a_reset_required
-        state: "on"
-    card:
-      type: button
-      entity: button.galaxy_reset_group_a
-      name: Reset group A
-      icon: mdi:restart-alert
-      tap_action:
-        action: perform-action
-        perform_action: button.press
-        target:
-          entity_id: button.galaxy_reset_group_a
-        confirmation:
-          text: Reset group A on the panel?
-```
-
-The same works with a **Tile** card for the group; its *Alarm modes* feature
-gives the set and unset buttons.
-
 **Which commands the panel accepts.** Before sending, the integration checks the
 group against this table, from the Galaxy SIA4 documentation (0 unset, 1 full
 set, 2 part set, 3 reset, 5 forced set):

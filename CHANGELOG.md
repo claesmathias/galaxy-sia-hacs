@@ -4,7 +4,7 @@
 
 - **README**: the SIA4 reset and the true open, tamper and fault reads are
   confirmed on a Galaxy Flex 20 (V3.52); a reset from Home Assistant sends no
-  SIA3 event; how to put the **Reset group** button with the alarm panel card.
+  SIA3 event.
 
 ## 1.3.0 — 2026-12-21
 
