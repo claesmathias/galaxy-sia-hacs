@@ -1,7 +1,8 @@
 """Sensor platform for Honeywell Galaxy.
 
 Creates:
-  * Last-event sensor (state = latest SIA event, attrs = full snapshot).
+  * Last-event sensor (state = latest SIA3 event, attrs = its parsed event
+    block, recorded so history is the activity log, plus a live snapshot).
   * Panel time sensor (the panel's own clock as last reported).
   * Time-drift sensor (panel clock minus HA clock, in seconds).
   * Last-heartbeat sensor (timestamp device class).
@@ -81,6 +82,7 @@ class GalaxyEventLogSensor(_GalaxyBaseSensor):
     @property
     def extra_state_attributes(self) -> dict:
         return {
+            **self._last_event_fields(),
             "account": self._state.panel.account,
             "event_count": len(self._state.event_log),
             "recent_events": self._state.event_log[-20:],
@@ -104,6 +106,29 @@ class GalaxyEventLogSensor(_GalaxyBaseSensor):
                 }
                 for z in self._state.zones.values()
             },
+        }
+
+    def _last_event_fields(self) -> dict:
+        """The latest event block, parsed. Recorded, so history keeps each one."""
+        if not self._state.event_log:
+            return {}
+        last = self._state.event_log[-1]
+        zone = last.get("zone")
+        return {
+            "event_time": last.get("time"),
+            "code": last.get("code"),
+            "description": last.get("desc"),
+            "zone": zone,
+            "zone_name": (self._state.name_for_zone(zone) or None) if zone is not None else None,
+            # Not "group": Home Assistant 2026.12 gave entities a group of its own.
+            "group_id": last.get("group"),
+            "user": last.get("user"),
+            "text": last.get("ascii") or None,
+            "panel_time": last.get("panel_ti"),
+            "panel_date": last.get("panel_date"),
+            "peripheral": last.get("peripheral"),
+            "value": last.get("value"),
+            "raw": last.get("raw"),
         }
 
 

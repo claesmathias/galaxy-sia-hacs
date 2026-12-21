@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0 — 2026-12-21
+
+- **Activity log.** The *Last event* sensor now carries the parsed event block
+  of the latest SIA3 event as recorded attributes: code, description, zone and
+  zone name, group, user, panel text, panel time and date, peripheral, value
+  and the raw block. History therefore keeps every event. See *Activity log*
+  in the README. The state and the other attributes are unchanged.
+
 ## 1.2.4 — 2026-12-20
 
 - **Zone reads survive a dropped connection.** A connection reset, the panel

@@ -359,6 +359,8 @@ class GalaxyState:
             "panel_date": event.get("date"),
             "peripheral": event.get("peripheral"),
             "is_alarm": event.get("is_alarm", True),
+            # The event block as received, e.g. ``ti10:28/id007/ri1/CL``.
+            "raw": event.get("raw", ""),
         }
         if event.get("value") is not None:
             entry["value"] = event["value"]

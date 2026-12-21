@@ -34,6 +34,8 @@ newer**.
   Each zone is its own device, so it can be placed in the room it covers.
 - **Notifications**: SIA3 events sent to all or selected phones, with priorities
   and category or code filters.
+- **Activity log** (SIA3): the *Last event* sensor carries each received event
+  block, parsed, and history keeps every one; see [Activity log](#activity-log).
 - **Diagnostics**: panel clock and drift, panel version, heartbeats, event
   count, connection state.
 - **Multiple panels**: one config entry each.
@@ -139,6 +141,32 @@ what the panel reports.
 
 With more than one panel, pass `entry_id`. Every received SIA3 event is also
 fired on the event bus as `honeywell_galaxy_sia_event`, for your own automations.
+
+## Activity log
+
+The **Last event** sensor shows the latest event the panel reported over **SIA
+Level 3**. SIA4 polls the panel's state and reports no events, so with SIA4
+alone it stays empty.
+
+Its state is the code and description (`CL — Closing (Arm)`). Its attributes
+are the event block, parsed:
+
+| Attribute | Example | From the event block |
+|---|---|---|
+| `event_time` | `2026-12-19 10:28:04` | When Home Assistant received it |
+| `code`, `description` | `CL`, `Closing (Arm)` | The two-letter SIA code |
+| `zone`, `zone_name` | `1011`, `Front door` | The number after the code, and that zone's name |
+| `group_id` | `1` | `ri`, as the panel sends it (group 1 is A) |
+| `user` | `007` | `id` |
+| `text` | `Mathias` | The ASCII block after the event: the zone or user label |
+| `panel_time`, `panel_date` | `10:28` | `ti` and `da`, the panel's own clock |
+| `peripheral`, `value` | | `pi` and `va`, when sent |
+| `raw` | `ti10:28/id007/ri1/CL` | The block as received |
+
+These attributes are recorded, so **History** and the **Logbook** keep every
+event for as long as the recorder keeps history. The live snapshots
+(`recent_events`, `groups`, `zones`) are not saved in the database.
+`recent_events` holds the last 20 events since Home Assistant started.
 
 ## Alarms, tamper and reset
 

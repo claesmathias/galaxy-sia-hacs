@@ -1065,3 +1065,34 @@ async def test_receiver_only_alarm_panel_is_read_only(tmp_path):
         )
     finally:
         await hass.async_stop()
+
+
+@pytest.mark.asyncio
+async def test_last_event_records_the_parsed_event_block(tmp_path):
+    from custom_components.honeywell_galaxy.sensor import GalaxyEventLogSensor
+    from custom_components.honeywell_galaxy.sia_server import _parse_new_event
+
+    hass = HomeAssistant(str(tmp_path))
+    entry, state = make_entry(), GalaxyState()
+    attach(entry, state, server=MagicMock())
+    sensor = GalaxyEventLogSensor(entry, state)
+    sensor.hass = hass
+    try:
+        assert "code" not in sensor.extra_state_attributes
+        state.update_from_event(_parse_new_event(b"ti10:28/id007/ri1/CL"), "Mathias", "012345")
+        attributes = sensor.extra_state_attributes
+        assert sensor.native_value == "CL — Closing (Arm)"
+        assert attributes["code"] == "CL"
+        assert attributes["user"] == "007"
+        assert attributes["group_id"] == "1"
+        assert attributes["text"] == "Mathias"
+        assert attributes["panel_time"] == "10:28"
+        assert attributes["raw"] == "ti10:28/id007/ri1/CL"
+        state.update_from_event(_parse_new_event(b"ti10:30/BA1011"), "Front door", "012345")
+        attributes = sensor.extra_state_attributes
+        assert attributes["zone"] == 1011 and attributes["zone_name"] == "Front door"
+        assert attributes["user"] is None
+        # The parsed fields are recorded; only the live snapshots are not.
+        assert sensor._unrecorded_attributes == {"recent_events", "groups", "zones"}
+    finally:
+        await hass.async_stop()
