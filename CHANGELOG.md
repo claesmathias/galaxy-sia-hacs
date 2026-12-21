@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.1 — 2026-12-21
 
 - **README**: the SIA4 reset and the true open, tamper and fault reads are
   confirmed on a Galaxy Flex 20 (V3.52); a reset from Home Assistant sends no
