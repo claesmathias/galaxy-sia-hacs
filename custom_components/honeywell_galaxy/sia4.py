@@ -35,14 +35,14 @@ clock      X     ``TD``                7 bytes: hh mm DD MM YYYY(u16be) ss
 set clock  X     ``TD*<7 bytes>``      ``8`` or an echoed ``TD*`` (both accepted)
 zones      X     ``ZS1``               10-byte bitmap, 1 = open/tamper/mask/fault
 zone attr  X     ``ZS101``/``ZS501``   10-byte bitmaps: zone alarm / zone omit
-zone open  X     ``ZS201``             bitmap, 1 = open (true open/closed) *
-zone tamp  X     ``ZS301``             bitmap, 1 = tamper *
-zone flt   X     ``ZS701``             bitmap, 1 = fault *
+zone open  X     ``ZS201``             bitmap, 1 = open (true open/closed)
+zone tamp  X     ``ZS301``             bitmap, 1 = tamper
+zone flt   X     ``ZS701``             bitmap, 1 = fault
 groups     C     ``SA92``              one ASCII digit per group, see below
 alarms     C     ``SA91``              per group: 0 normal, 1 alarm, 2 reset required
 outputs    C     ``OR1000``            3-byte bitmap, 1 = on
 set group  C     ``SA<g>*<v>``         ``8``; v = 0 unset, 1 full, 2 part set,
-                                       3 reset *, 4 abort, 5 forced set *
+                                       3 reset, 4 abort, 5 forced set *
 omit zone  C     ``SB<zone>*<v>``      ``8``; v = 1 omit, 0 restore *
 outputs    C     ``OR<f>*<v>[G<g>]``   ``8``; all outputs of function f (in
                                        group g), v = 1 on, 0 off *

@@ -212,6 +212,46 @@ active: restore it first. Whether the remote code's level 8 counts as an enginee
 reset for a level-7 setting is not documented; if a reset from Home Assistant is
 refused, use the keypad with the required code.
 
+A reset from Home Assistant is **not reported** over SIA3: the panel sends no
+*System Reset* (`OR`) event for it, while a reset at the keypad does (for
+example *FAULT RST MGR.*). The event log and notifications therefore do not show
+it; the *reset required* sensor turning off does.
+
+**Reset on the alarm panel card.** Home Assistant's alarm panel card has fixed
+set and unset buttons, and an integration cannot add one. Stack it with the
+group's **Reset group** button, shown only while the panel needs a reset.
+Replace the entity IDs with your own:
+
+```yaml
+type: vertical-stack
+cards:
+  - type: alarm-panel
+    entity: alarm_control_panel.galaxy_group_a
+    states:
+      - arm_home
+      - arm_away
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: binary_sensor.galaxy_group_a_reset_required
+        state: "on"
+    card:
+      type: button
+      entity: button.galaxy_reset_group_a
+      name: Reset group A
+      icon: mdi:restart-alert
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        target:
+          entity_id: button.galaxy_reset_group_a
+        confirmation:
+          text: Reset group A on the panel?
+```
+
+The same works with a **Tile** card for the group; its *Alarm modes* feature
+gives the set and unset buttons.
+
 **Which commands the panel accepts.** Before sending, the integration checks the
 group against this table, from the Galaxy SIA4 documentation (0 unset, 1 full
 set, 2 part set, 3 reset, 5 forced set):
@@ -233,8 +273,15 @@ and firmware) are welcome on the
 [issue tracker](https://github.com/claesmathias/galaxy-sia-hacs/issues).
 
 Confirmed on a Galaxy Flex 20 (firmware 3.52): full set, part set and unset of
-group A1; the group state and alarm reads; the zone open/alarm/omit reads; the
-output read; zones 1001–1008 and 1011–1018.
+group A1; the **reset** of group A1 after a module tamper (see below); the group
+state and alarm reads; the zone open/alarm/omit reads; the true open, tamper and
+fault reads (`ZS201`, `ZS301`, `ZS701`); the output read; zones 1001–1008 and
+1011–1018.
+
+The reset was confirmed with *Full SIA access* set in 48.2 and while the
+engineer was logged in at the keypad: the panel reported *reset required* after
+the engineer's tamper reset, and the **Reset group** button cleared it within
+one poll. A reset with nobody logged in is not yet confirmed.
 
 ### Answered by other documentation
 
@@ -242,7 +289,6 @@ These are documented elsewhere but still not tested on a Flex by this project:
 
 | Question | What the documentation says |
 |---|---|
-| Does a Flex accept a **reset** over SIA4? | Yes, with **Full SIA access**: the Flex installer manual says a SIA level 4 user "can reset the panel after an alarm signal"; *Limited SIA access* excludes exactly that. The Crestron *Honeywell Flex SIA* driver (Flex 3 from V3.01) offers *System Reset* per group. |
 | Do **forced set**, **abort set** and **zone omit** exist on a Flex? | Yes: the Crestron Flex driver offers *Force Set* and *Abort Set* per group and *Omit*/*UnOmit* per zone. Maxxess documents force set and omit/un-omit for the Dimension and lists the Flex 3 as compatible. A zone can only be omitted when its **Omit** option (menu 52, option 04) is on. |
 | Do the **tamper**, fault, mask and resistance reads exist? | Yes on the Dimension: the HSYCO integration reads all of them per zone. |
 | How are **zones 1021 and up** numbered on a Flex? | The Flex installer manual uses one line with RIOs 00–12, where RIOs 100 and 101 are on board; RIO 102 is 1021–1028, and so on. This matches the integration's one byte per RIO, in order. The gap openGalaxy shows is on the multi-line Dimension and Classic. |
@@ -253,9 +299,8 @@ These are documented elsewhere but still not tested on a Flex by this project:
 
 | Question | What the integration does now |
 |---|---|
-| Does the remote code's **level 8** pass a reset level (51.06, 51.07, 51.22) set to 7, or does 48.2 alone decide a SIA4 reset? | Sends the reset only while the panel reports *reset required*; if the panel refuses, it says to check 48.2 and restore any tamper. Otherwise reset at the keypad. |
+| Does a SIA4 reset work with **nobody logged in** at the keypad, and does the remote code's **level 8** pass a reset level (51.06, 51.07, 51.22) set to 7? | Confirmed only with the engineer logged in. The Flex installer manual says a SIA level 4 user "can reset the panel after an alarm signal" with *Full SIA access*. The integration sends the reset only while the panel reports *reset required*; if the panel refuses, it says to check 48.2 and restore any tamper. Otherwise reset at the keypad. |
 | What is the factory default of **Engineer Access 48.2**? | Not stated in any manual found; check it on the panel. |
-| Does a Flex answer the **true open** (`ZS201`), **tamper** (`ZS301`) and **fault** (`ZS701`) reads? | Polled by default; skipped until reload if the panel refuses them, with open/closed falling back to the combined read. A dropped connection never turns them off. |
 | Do **output functions** (`OR<function>`) work on a Flex? | Off until you turn on the extra commands option, like forced set and zone omit. |
 | What is the byte layout for **switching a single output** on a Flex? | Not implemented; outputs are switched by function number only. |
 | **Abort set** (`SA<g>*4`) | Never sent. |

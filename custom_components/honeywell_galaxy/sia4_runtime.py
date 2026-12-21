@@ -50,8 +50,8 @@ from .sia_server import GalaxyState, GroupState, ZoneState
 
 _LOGGER = logging.getLogger(__name__)
 
-# Group commands by mode. Unset, full and part set are confirmed on a Flex;
-# reset and forced set come from openGalaxy and are not yet confirmed on a Flex.
+# Group commands by mode. Unset, full and part set and reset are confirmed on a
+# Flex; forced set comes from openGalaxy and is not yet confirmed on a Flex.
 # Night setting has no SIA4 command.
 SUPPORTED_MODES = {
     "away": GROUP_FULL_SET,
