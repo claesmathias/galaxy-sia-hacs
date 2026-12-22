@@ -58,7 +58,8 @@
           "output_names": "Output names",
           "sia4": "SIA Level 4 control",
           "notifications": "SIA notifications",
-          "priorities": "Event priorities"
+          "priorities": "Event priorities",
+          "troubleshooting": "Troubleshooting"
         }
       },
       "connection": {
@@ -160,6 +161,16 @@
       "output_names": {
         "title": "Output names",
         "description": "Name each of the {count} outputs. Leave a field empty to use the default label. Outputs added with \"Add output\" keep their label when the field is empty."
+      },
+      "troubleshooting": {
+        "title": "Troubleshooting",
+        "description": "Settings for looking into a problem with the panel connection. Switch them off again afterwards.",
+        "data": {
+          "log_traffic": "Log panel traffic (TX/RX)"
+        },
+        "data_description": {
+          "log_traffic": "Writes every block sent to and received from the panel (SIA4 requests and replies, SIA3 reports, acknowledgements and IP-check heartbeats) to the Home Assistant log at debug level. The SIA4 PIN is never logged. SIA4 alone adds about 400,000 lines a day, so switch it off when you are done. Takes effect at once, without reconnecting."
+        }
       }
     },
     "error": {

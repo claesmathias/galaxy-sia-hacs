@@ -79,6 +79,8 @@ CONF_SIA4_ZONE_OPEN = "sia4_zone_open"
 CONF_SIA4_ZONE_TAMPER = "sia4_zone_tamper"
 CONF_SIA4_ZONE_FAULT = "sia4_zone_fault"
 CONF_SIA4_EXTRA_COMMANDS = "sia4_extra_commands"
+# Log every block to and from the panel (troubleshooting; off by default).
+CONF_LOG_TRAFFIC = "log_traffic"
 CONF_SIA4_TIME_SYNC = "sia4_time_sync"
 CONF_SIA4_TIME_SYNC_INTERVAL = "sia4_time_sync_interval"
 CONF_SIA4_TIME_TOLERANCE = "sia4_time_tolerance"

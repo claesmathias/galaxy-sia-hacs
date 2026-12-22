@@ -74,7 +74,8 @@ alarm. A tamper alarm cannot be reset until the tamper is restored.
 Security: anyone who can reach port 10005 and knows the PIN can unset the
 panel, so restrict SIA4 to Home Assistant's address on the panel. The login
 block embeds the PIN, and transport exceptions can echo request bytes, so this
-module never logs a built block or a transport error message.
+module never logs the login block or a transport error message. Other blocks
+are logged only with the *Log panel traffic* option (see :mod:`.traffic`).
 """
 
 from __future__ import annotations
@@ -85,6 +86,8 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
+
+from . import traffic
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -386,6 +389,8 @@ class SIA4Connection:
         self._writer: Optional[asyncio.StreamWriter] = None
         self._buffer = b""
         self._lock = asyncio.Lock()
+        # Log every block sent and received (the login without its PIN).
+        self.log_traffic = False
 
     @property
     def connected(self) -> bool:
@@ -452,9 +457,13 @@ class SIA4Connection:
         async with self._lock:
             if self._writer is None:
                 raise SIA4ConnectionError("SIA4 connection is closed")
-            # Log the function and length only. The login block's payload is the
-            # PIN, so the raw block bytes are never logged.
-            _LOGGER.debug("SIA4 → fn=%s len=%d", _fn(block[1]), len(block) - 3)
+            if self.log_traffic:
+                # The login block's payload is the PIN: never log it.
+                traffic.LOGGER.debug(
+                    "SIA4 TX %s %s",
+                    _fn(block[1]),
+                    "login (PIN hidden)" if block[1] == FN_LOGIN else traffic.show(block[2:-1]),
+                )
             try:
                 try:
                     self._writer.write(block)
@@ -462,10 +471,15 @@ class SIA4Connection:
                 except (OSError, asyncio.TimeoutError) as exc:
                     raise SIA4ConnectionError(f"SIA4 write failed ({type(exc).__name__})") from None
                 function, data = await self._read_block()
-            except BaseException:
+            except BaseException as exc:
                 self._abort()
+                if self.log_traffic:
+                    traffic.LOGGER.debug("SIA4 RX nothing (%s)", type(exc).__name__)
                 raise
-            _LOGGER.debug("SIA4 ← fn=%s len=%d", _fn(function), len(data))
+            if self.log_traffic:
+                traffic.LOGGER.debug(
+                    "SIA4 RX %s %s", _fn(function), traffic.show(data) or "(empty)"
+                )
             return function, data
 
 
@@ -489,6 +503,7 @@ class SIA4Client:
         self._factory = connection_factory or SIA4Connection
         self._pin: Optional[str] = None
         self._conn: Optional[SIA4Connection] = None
+        self._log_traffic = False
         self.version = ""
         # Optional reads the panel refused; skipped from then on.
         self.unsupported_reads: set[bytes] = set()
@@ -499,6 +514,17 @@ class SIA4Client:
         if not pin or not str(pin).isascii() or not str(pin).isdigit():
             raise ValueError("SIA4 PIN must be ASCII digits")
         self._pin = str(pin)
+
+    @property
+    def log_traffic(self) -> bool:
+        return self._log_traffic
+
+    @log_traffic.setter
+    def log_traffic(self, enabled: bool) -> None:
+        """Log the panel traffic from now on, on this and later connections."""
+        self._log_traffic = bool(enabled)
+        if self._conn is not None:
+            self._conn.log_traffic = self._log_traffic
 
     @property
     def has_pin(self) -> bool:
@@ -513,6 +539,7 @@ class SIA4Client:
         if self._pin is None:
             raise SIA4Error("SIA4 PIN is not set")
         conn = self._factory(self._host, self._port, timeout=self._timeout)
+        conn.log_traffic = self._log_traffic
         await conn.connect()
         _LOGGER.debug("SIA4 sending login (PIN redacted)")
         try:

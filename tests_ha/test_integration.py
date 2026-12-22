@@ -1,9 +1,10 @@
 """Run with real Home Assistant installed; no local import stubs."""
 
 import asyncio
+import logging
 import sys
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -442,6 +443,7 @@ async def test_notification_menu_preserves_sia4_pin_and_validates_settings(tmp_p
         "sia4",
         "notifications",
         "priorities",
+        "troubleshooting",
     ]
     form = await flow.async_step_notifications()
     fields = {key.schema for key in form["data_schema"].schema}
@@ -1109,4 +1111,48 @@ async def test_last_event_records_the_parsed_event_block(tmp_path):
         # The parsed fields are recorded; only the live snapshots are not.
         assert sensor._unrecorded_attributes == {"recent_events", "groups", "zones"}
     finally:
+        await hass.async_stop()
+
+
+@pytest.mark.asyncio
+async def test_traffic_log_option_applies_live_without_reloading(tmp_path):
+    """Switching the traffic log keeps the SIA4 session; other changes reload."""
+    from custom_components.honeywell_galaxy import _async_update_listener, traffic
+
+    hass = HomeAssistant(str(tmp_path))
+    hass.config_entries = MagicMock()
+    hass.config_entries.async_reload = AsyncMock()
+    entry = make_entry(options={"sia4_interval": 2})
+    client, server = SimpleNamespace(log_traffic=False), SimpleNamespace(log_traffic=False)
+    attach(entry, sia4=sia4_runtime(client=client), server=server)
+    flow = GalaxySIAOptionsFlow(entry)
+    flow.hass = hass
+    try:
+        form = await flow.async_step_troubleshooting()
+        assert form["step_id"] == "troubleshooting"
+        result = await flow.async_step_troubleshooting({"log_traffic": True})
+        assert result["data"]["log_traffic"] is True
+        object.__setattr__(entry, "options", MappingProxyType(dict(result["data"])))
+        await _async_update_listener(hass, entry)
+        hass.config_entries.async_reload.assert_not_called()
+        assert client.log_traffic and server.log_traffic
+        assert traffic.LOGGER.level == logging.DEBUG
+        # Off again: still no reload, and the logger is reset.
+        object.__setattr__(
+            entry, "options", MappingProxyType({**result["data"], "log_traffic": False})
+        )
+        await _async_update_listener(hass, entry)
+        hass.config_entries.async_reload.assert_not_called()
+        assert not client.log_traffic and not server.log_traffic
+        assert traffic.LOGGER.level == logging.NOTSET
+        # Any other change still reloads the entry.
+        object.__setattr__(
+            entry,
+            "options",
+            MappingProxyType({**result["data"], "log_traffic": False, "sia4_interval": 5}),
+        )
+        await _async_update_listener(hass, entry)
+        hass.config_entries.async_reload.assert_awaited_once()
+    finally:
+        traffic.set_enabled(entry.entry_id, False)
         await hass.async_stop()

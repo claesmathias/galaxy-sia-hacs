@@ -181,6 +181,7 @@ async def async_get_config_entry_diagnostics(hass, entry):
     }
     if sia4 is not None:
         result["sia4"] = _sia4_diagnostics(sia4)
+    result["log_traffic"] = bool({**entry.data, **entry.options}.get("log_traffic", False))
     result["sia3_receiver"] = {
         "running": bool(data and data.server and data.server.listening),
         "notifications": bool(data and data.notifications),

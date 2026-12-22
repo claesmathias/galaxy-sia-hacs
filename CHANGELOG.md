@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0 — 2026-12-22
+
+- **Log panel traffic (TX/RX).** A new **Troubleshooting** step under
+  **Configure** logs every block sent to and received from the panel: SIA4
+  requests and replies, and SIA3 reports, acknowledgements and IP-check
+  heartbeats. The SIA4 PIN is never logged. It is off by default, takes effect
+  without reconnecting, and sets only its own logger, so Home Assistant's
+  *Enable debug logging* keeps working as before.
+- **Quieter debug log.** The per-request `SIA4 → fn=… len=…` lines are gone from
+  the normal debug log; the traffic log shows each request in full instead.
+
 ## 1.3.1 — 2026-12-21
 
 - **README**: the SIA4 reset and the true open, tamper and fault reads are

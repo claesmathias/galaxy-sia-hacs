@@ -96,6 +96,8 @@ Optional, under the integration's **Configure** menu:
 - **SIA notifications**: the receiver, heartbeat monitoring and where
   notifications go.
 - **Event priorities**: set how urgently each event type arrives on a phone.
+- **Troubleshooting**: **Log panel traffic (TX/RX)** writes every block to and
+  from the panel to the log; see [Troubleshooting](#troubleshooting).
 
 To give a single zone or output its label, function, module and polarity, use
 **Add zone** and **Add output** on the integration page.
@@ -357,6 +359,26 @@ user names.
 **Debug logging.** On the same **⋮** menu choose **Enable debug logging**,
 reproduce the problem, then choose **Disable debug logging**: Home Assistant
 downloads the log. The PIN is never logged.
+
+**Panel traffic.** For a protocol problem, also turn on **Configure →
+Troubleshooting → Log panel traffic (TX/RX)**. Every SIA4 request and reply and
+every SIA3 block, acknowledgement and IP-check heartbeat is then logged at debug
+level, for example:
+
+```
+SIA4 TX ? login (PIN hidden)
+SIA4 RX @ AL4B15
+SIA4 TX X ZS301
+SIA4 RX X ZS301*00 04 00 00 00 00 00 00 00 00
+SIA4 TX C SA1*3
+SIA4 RX 8 (empty)
+SIA3 RX ('192.168.1.50', 50123) 0x4e 'ti11:46/BA1011' [4e 4e 74 69 ...]
+SIA3 TX ('192.168.1.50', 50123) ack
+```
+
+It takes effect at once, without reconnecting, and works without **Enable debug
+logging**. The PIN is never logged. SIA4 alone writes about 400,000 lines a day,
+so switch it off when you are done.
 
 | You see | What to do |
 |---|---|

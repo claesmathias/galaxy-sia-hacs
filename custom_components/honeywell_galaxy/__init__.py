@@ -37,12 +37,14 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
 
+from . import traffic
 from .const import (
     CONF_EVENT_HEARTBEAT_ENABLED,
     CONF_EVENT_PORT,
     CONF_HEARTBEAT_PORT,
     CONF_IP_CHECK_ENABLED,
     CONF_LISTEN_IP,
+    CONF_LOG_TRAFFIC,
     CONF_MODEL,
     CONF_OUTPUT_NAMES,
     CONF_PANEL_IP,
@@ -132,6 +134,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GalaxyConfigEntry) -> bo
             await _async_start_receiver(hass, entry, data, opts)
         if sia4_enabled(opts):
             data.sia4 = _start_sia4(hass, entry, state, opts)
+        _apply_log_traffic(entry, data)
         state.hub_device_id = _async_register_hub_device(hass, entry)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         entry.async_on_unload(entry.add_update_listener(_async_update_listener))
@@ -255,6 +258,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: GalaxyConfigEntry) -> b
         return False
     for connection in entry.runtime_data.connections():
         await connection.stop()
+    traffic.set_enabled(entry.entry_id, False)
     receiver_issue(hass, entry, None)
     no_connection_issue(hass, entry, False)
     return True
@@ -279,8 +283,34 @@ def _load_configuration(state, entry):
     }
 
 
+def _apply_log_traffic(entry, data: GalaxyData) -> None:
+    """Turn the panel traffic log on or off for both connections, live."""
+    enabled = bool({**entry.data, **entry.options}.get(CONF_LOG_TRAFFIC, False))
+    traffic.set_enabled(entry.entry_id, enabled)
+    for connection in (getattr(data.sia4, "client", None), data.server):
+        if connection is not None:
+            connection.log_traffic = enabled
+
+
+def _without_log_traffic(entry, options: dict) -> dict:
+    values = {**entry.data, **options}
+    values.pop(CONF_LOG_TRAFFIC, None)
+    return values
+
+
 async def _async_update_listener(hass, entry):
     data = galaxy_data(entry)
+    if (
+        data is not None
+        and data.options != dict(entry.options)
+        and _without_log_traffic(entry, data.options)
+        == _without_log_traffic(entry, dict(entry.options))
+    ):
+        # Only the traffic log changed: apply it without dropping the SIA4
+        # session, which is often what is being looked into.
+        data.options = dict(entry.options)
+        _apply_log_traffic(entry, data)
+        return
     if data is not None and data.options == dict(entry.options):
         # Only zones/outputs (subentries) changed. Apply them live: a reload
         # would needlessly drop the SIA4 session.

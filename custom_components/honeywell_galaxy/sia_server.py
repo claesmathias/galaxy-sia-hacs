@@ -67,6 +67,7 @@ from .const import (
     TROUBLE_RESTORE_CODES,
     UNOMIT_CODES,
 )
+from .traffic import LOGGER as TRAFFIC
 from .watchdog import SIAWatchdog
 
 _LOGGER = logging.getLogger(__name__)
@@ -562,6 +563,8 @@ class GalaxySIAServer:
         self._retry_task = None
         # Open panel connections, closed on stop so unloading never waits on them.
         self._writers: set = set()
+        # Log every block received and every reply (the Log panel traffic option).
+        self.log_traffic = False
 
     def _allowed(self, account: str) -> bool:
         return self._accounts is None or int(account) in self._accounts
@@ -667,6 +670,8 @@ class GalaxySIAServer:
         self._writers.add(writer)
 
         async def reply(block):
+            if self.log_traffic:
+                TRAFFIC.debug("SIA3 TX %s %s", addr, "ack" if block == _make_ack() else "reject")
             writer.write(block)
             await writer.drain()
 
@@ -706,6 +711,15 @@ class GalaxySIAServer:
                     return await reply(_make_reject())
                 rest = await asyncio.wait_for(reader.readexactly(payload_len + 1), timeout=10)
                 parsed = _parse_block(header + rest)
+                if self.log_traffic:
+                    TRAFFIC.debug(
+                        "SIA3 RX %s %s [%s]",
+                        addr,
+                        "invalid block"
+                        if parsed is None
+                        else f"0x{parsed[0]:02x} {parsed[1].decode('cp437')!r}",
+                        _hexdump(header + rest),
+                    )
                 if parsed is None:
                     return await reply(_make_reject())
                 cmd, payload = parsed
@@ -827,8 +841,12 @@ class GalaxySIAServer:
             )
             self._state.update_heartbeat(hw_id, panel_time, interval, account, panel_epoch=ts_raw)
             self.watchdog.heartbeat("ip_check", interval, account)
+            if self.log_traffic:
+                TRAFFIC.debug("SIA3 IP-check RX %s [%s]", addr, _hexdump(data))
             writer.write(data)
             await writer.drain()
+            if self.log_traffic:
+                TRAFFIC.debug("SIA3 IP-check TX %s echo", addr)
             _LOGGER.debug("Heartbeat pong sent to %s", addr)
             if not self._stopping:
                 await asyncio.wait_for(reader.read(1024), timeout=HEARTBEAT_CLOSE_TIMEOUT)

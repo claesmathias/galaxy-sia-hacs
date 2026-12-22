@@ -30,6 +30,7 @@ from .const import (
     CONF_IP_CHECK_ENABLED,
     CONF_LABEL,
     CONF_LISTEN_IP,
+    CONF_LOG_TRAFFIC,
     CONF_MODEL,
     CONF_MODULE,
     CONF_NOTIFICATIONS_ENABLED,
@@ -662,7 +663,25 @@ class GalaxySIAOptionsFlow(config_entries.OptionsFlow):
                 "sia4",
                 "notifications",
                 "priorities",
+                "troubleshooting",
             ],
+        )
+
+    async def async_step_troubleshooting(self, user_input=None):
+        values = self._values()
+        if user_input is not None:
+            values[CONF_LOG_TRAFFIC] = bool(user_input.get(CONF_LOG_TRAFFIC, False))
+            _LOGGER.debug("Panel traffic log %s", "on" if values[CONF_LOG_TRAFFIC] else "off")
+            return self.async_create_entry(title="", data=values)
+        return self.async_show_form(
+            step_id="troubleshooting",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_LOG_TRAFFIC, default=bool(values.get(CONF_LOG_TRAFFIC, False))
+                    ): bool
+                }
+            ),
         )
 
     async def async_step_sia4(self, user_input=None):
