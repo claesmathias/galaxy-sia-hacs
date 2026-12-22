@@ -51,18 +51,20 @@ async def _panel(handler):
 async def _answer_login_and_reads(reader, writer):
     """A loopback stand-in for the panel: login, then one zone read."""
     buffer = b""
-    while True:
-        chunk = await reader.read(256)
-        if not chunk:
-            break
-        buffer += chunk
-        while (parsed := sia4.parse_block(buffer)) is not None:
-            function, data, buffer = parsed
-            if function == sia4.FN_LOGIN:
-                writer.write(sia4.build_block(sia4.FN_LOGIN_REPLY, b"AL4B15"))
-            else:
-                writer.write(sia4.build_block(function, data + b"*\x04\x00"))
-            await writer.drain()
+    try:
+        while chunk := await reader.read(256):
+            buffer += chunk
+            while (parsed := sia4.parse_block(buffer)) is not None:
+                function, data, buffer = parsed
+                if function == sia4.FN_LOGIN:
+                    writer.write(sia4.build_block(sia4.FN_LOGIN_REPLY, b"AL4B15"))
+                else:
+                    writer.write(sia4.build_block(function, data + b"*\x04\x00"))
+                await writer.drain()
+    finally:
+        # Close this side too: since Python 3.12 the server's wait_closed()
+        # waits for every connection.
+        writer.close()
 
 
 @pytest.mark.asyncio
